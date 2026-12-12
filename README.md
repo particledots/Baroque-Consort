@@ -8,7 +8,7 @@ five other harmonic modes are a later milestone.
 The notes are G. A. Macfarren's voice-and-piano arrangement (Mutopia Project, public domain), shared into four string
 parts plus the singer. In Logic the plugin is **Baroque Consort**, manufacturer particledots, in a MIDI FX slot.
 
-Status: **0.1.0 (milestone 1) built and passing its automatic checks; not yet tested in Logic.**
+Status: **0.1.0 (milestone 1) finished: tested in Logic on both Macs on 2026-12-12, and it works.**
 
 ## What it does
 
@@ -82,6 +82,18 @@ Seed cannot be automated, as in the script.
 ## Later
 
 - Factory presets.
+
+## Tested in Logic (0.1.0, 2026-12-12)
+
+Bryn ran the test list on the M4 Mac mini (macOS Tahoe, Logic Pro 11.2.2) and the Intel Mac (macOS 12.7.8,
+Logic Pro 10.7.8), using the build of commit `d270547`. Everything worked as described:
+
+1. The installer installs it.
+2. Play starts on the first note, the bar counter moves and the singer joins at bar 9.
+3. Stop silences everything; with Own BPM a Cycle region does not restart the piece.
+4. Follow Logic plays from bar 9 and repeats a cycle of bars 9 to 11 with no hanging notes.
+5. Five tracks, one part lit on each, play five sounds.
+6. Key and Variation changes apply from the next notes; Key, Variation and zoom come back after save and reopen.
 
 ## How it is checked (every push)
 
