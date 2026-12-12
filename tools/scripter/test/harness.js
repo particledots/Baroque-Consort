@@ -1,0 +1,35 @@
+// A small stand-in for Logic's Scripter: just enough of the API to run the Scripter script block by block, with
+// Logic's timing information (playing, block start and end in beats, cycle). Beats are Logic's: bar 1 beat 1 = 1.
+'use strict';
+const fs = require ('fs'), vm = require ('vm'), path = require ('path');
+const SCRIPT = path.join (__dirname, '..', 'purcellian_consort_v8.js');
+const code = new vm.Script (fs.readFileSync (SCRIPT, 'utf8') + '\n;this.__PP = PluginParameters;');
+
+function makeHost (settings = {})
+{
+    let info = { playing: false }, now = 0;
+    const out = [];              // { on, beat, channel, pitch, velocity, immediate }
+    class NoteOn  { send () { out.push ({ on: true,  beat: now, channel: this.channel, pitch: this.pitch, velocity: this.velocity, immediate: true }); }
+                    sendAtBeat (b) { out.push ({ on: true,  beat: b, channel: this.channel, pitch: this.pitch, velocity: this.velocity }); } }
+    class NoteOff { send () { out.push ({ on: false, beat: now, channel: this.channel, pitch: this.pitch, velocity: 0, immediate: true }); }
+                    sendAtBeat (b) { out.push ({ on: false, beat: b, channel: this.channel, pitch: this.pitch, velocity: 0 }); } }
+    const ctx = { NoteOn, NoteOff, Math, console, Trace () {}, NeedsTimingInfo: false, GetTimingInfo: () => info };
+    vm.createContext (ctx);
+    code.runInContext (ctx);
+    const params = {};
+    for (const p of ctx.__PP) params[p.name] = p.defaultValue;
+    Object.assign (params, settings);
+    ctx.GetParameter = (n) => params[n];
+    ctx.SetParameter = (n, v) => { params[n] = v; };
+    return {
+        out, params,
+        block (from, to, opts = {}) {
+            info = { playing: true, blockStartBeat: from, blockEndBeat: to,
+                     cycling: !! opts.cycling, leftCycleBeat: opts.left || 1, rightCycleBeat: opts.right || 1 };
+            now = from;
+            ctx.ProcessMIDI();
+        },
+        stop () { info = { playing: false }; ctx.ProcessMIDI(); },
+    };
+}
+module.exports = { makeHost };

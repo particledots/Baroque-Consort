@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<BaroqueConsort zoom="3" pluginVersion="0.1.0">
+  <PARAM id="bowLength" value="143.0"/>
+  <PARAM id="bpm" value="28.0"/>
+  <PARAM id="changeEvery" value="2.0"/>
+  <PARAM id="chromatic" value="78.0"/>
+  <PARAM id="ending" value="1.0"/>
+  <PARAM id="form" value="0.0"/>
+  <PARAM id="groundSource" value="1.0"/>
+  <PARAM id="hemiola" value="84.0"/>
+  <PARAM id="lockBass" value="1.0"/>
+  <PARAM id="lockInner" value="1.0"/>
+  <PARAM id="lockUpper" value="1.0"/>
+  <PARAM id="mode" value="4.0"/>
+  <PARAM id="mutation" value="28.0"/>
+  <PARAM id="newSeed" value="1.0"/>
+  <PARAM id="ornaments" value="90.0"/>
+  <PARAM id="partAlto" value="0.0"/>
+  <PARAM id="partBass" value="0.0"/>
+  <PARAM id="partTenor" value="0.0"/>
+  <PARAM id="partTop" value="0.0"/>
+  <PARAM id="passing" value="71.0"/>
+  <PARAM id="phraseLength" value="0.0"/>
+  <PARAM id="picardy" value="41.0"/>
+  <PARAM id="poolSize" value="0.0"/>
+  <PARAM id="root" value="49.0"/>
+  <PARAM id="seed" value="2476.0"/>
+  <PARAM id="singer" value="1.0"/>
+  <PARAM id="startBar" value="2.0"/>
+  <PARAM id="style" value="1.0"/>
+  <PARAM id="suspensions" value="0.0"/>
+  <PARAM id="swell" value="3.0"/>
+  <PARAM id="swellDepth" value="31.0"/>
+  <PARAM id="tempoSource" value="1.0"/>
+  <PARAM id="timeFeel" value="1.0"/>
+  <PARAM id="variation" value="48.0"/>
+</BaroqueConsort>

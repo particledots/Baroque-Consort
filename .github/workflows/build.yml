@@ -1,0 +1,251 @@
+name: Build Baroque Consort
+
+# Runs automatically every time code is pushed, and can also be started by hand
+# from the Actions tab ("Run workflow"). Any failing check makes the run red.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine-test:
+    name: Engine test and script comparison
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build and run the engine test and the comparison with the Scripter script
+        run: |
+          set +e
+          ( cmake -S . -B build-test -DBAROQUE_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release \
+            && cmake --build build-test -j 4 \
+            && ctest --test-dir build-test --output-on-failure -V ) > engine-test.log 2>&1
+          code=$?
+          tail -n 40 engine-test.log
+          # Result is also written as annotations (shown on the run page and readable through the API).
+          if [ $code -ne 0 ]; then
+            echo "::error::ENGINE-TEST: failed (exit code $code)"
+            grep -E "error|FAIL|engine tests:|comparison:" engine-test.log | head -15 | while IFS= read -r line; do echo "::error::ENGINE-TEST: $line"; done
+            exit 1
+          fi
+          grep -hE "engine tests:|stuck-note fuzz|script comparison:|fix [a-d]:|matches the script" engine-test.log | while IFS= read -r line; do echo "::notice::ENGINE-TEST: $line"; done
+
+  plugin-check:
+    name: Plugin-layer check (no host)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run BaroqueConsortCheck
+        run: |
+          set +e
+          ( sudo apt-get update \
+            && sudo apt-get install -y libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev \
+                 libfreetype-dev libfontconfig1-dev libgl1-mesa-dev xvfb \
+            && cmake -S . -B build-check -DBAROQUE_BUILD_PLUGIN=OFF -DBAROQUE_BUILD_TESTS=OFF -DBAROQUE_BUILD_CHECK=ON -DCMAKE_BUILD_TYPE=Release \
+            && cmake --build build-check --target BaroqueConsortCheck -j 4 \
+            && BIN=$(find build-check -type f -name BaroqueConsortCheck -perm -u+x | head -n 1) \
+            && echo "running $BIN" && xvfb-run -a "$BIN" ) > plugin-check.log 2>&1
+          code=$?
+          tail -n 30 plugin-check.log
+          if [ $code -ne 0 ]; then
+            echo "::error::PLUGIN-CHECK: failed (exit code $code)"
+            grep -E "error|FAIL|overlap|too wide|crosses|plugin checks:" plugin-check.log | head -15 | while IFS= read -r line; do echo "::error::PLUGIN-CHECK: $line"; done
+            exit 1
+          fi
+          grep -hE "plugin checks:|stuck-note fuzz|control list:|title:|drawing at" plugin-check.log | while IFS= read -r line; do echo "::notice::PLUGIN-CHECK: $line"; done
+          BIN=$(find build-check -type f -name BaroqueConsortCheck -perm -u+x | head -n 1)
+          xvfb-run -a "$BIN" --snapshot panel-pictures
+
+      - name: Upload the panel pictures
+        uses: actions/upload-artifact@v4
+        with:
+          name: BaroqueConsort-panel-pictures
+          path: panel-pictures/*.png
+          if-no-files-found: error
+
+  build-macos:
+    name: Build AU + VST3 (macOS), auval, pluginval
+    needs: [engine-test, plugin-check]
+    runs-on: macos-26     # Apple silicon runner
+    permissions:
+      contents: write     # only to put the finished package into a private draft release (last step)
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: |
+          set +e
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release > configure.log 2>&1; code=$?
+          tail -n 20 configure.log
+          if [ $code -ne 0 ]; then
+            echo "::error::CONFIGURE: failed (exit code $code)"
+            grep -iE "error" configure.log | head -10 | while IFS= read -r line; do echo "::error::CONFIGURE: $line"; done
+            exit 1
+          fi
+
+      - name: Build AU and VST3
+        run: |
+          set +e
+          cmake --build build --config Release --target BaroqueConsort_AU BaroqueConsort_VST3 -j 4 > build.log 2>&1; code=$?
+          tail -n 30 build.log
+          if [ $code -ne 0 ]; then
+            echo "::error::BUILD: failed (exit code $code)"
+            grep -E "error:|Error " build.log | head -15 | while IFS= read -r line; do echo "::error::BUILD: $line"; done
+            exit 1
+          fi
+          echo "::notice::BUILD: AU and VST3 compiled"
+
+      # The engine test and the script comparison again, on the Mac build: Apple silicon, and Intel through Rosetta.
+      - name: Engine test and script comparison on macOS
+        run: |
+          set +e
+          cmake --build build --target baroque_engine_test baroque_dump -j 4 > mac-test.log 2>&1 \
+            && ctest --test-dir build --output-on-failure -V >> mac-test.log 2>&1
+          code=$?
+          if [ $code -ne 0 ]; then
+            echo "::error::MAC-ENGINE-TEST: failed (exit code $code)"
+            grep -E "error|FAIL|engine tests:|comparison:" mac-test.log | head -15 | while IFS= read -r line; do echo "::error::MAC-ENGINE-TEST: $line"; done
+            exit 1
+          fi
+          grep -h "script comparison:" mac-test.log | while IFS= read -r line; do echo "::notice::MAC-ENGINE-TEST (Apple silicon): $line"; done
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            printf '#!/bin/sh\nexec arch -x86_64 "%s" "$@"\n' "$PWD/$(find build -type f -name baroque_dump -perm -u+x | head -n 1)" > dump-intel.sh
+            chmod +x dump-intel.sh
+            arch -x86_64 "$(find build -type f -name baroque_engine_test -perm -u+x | head -n 1)" > intel-test.log 2>&1 \
+              && node tools/scripter/test/compare.js "$PWD/dump-intel.sh" >> intel-test.log 2>&1
+            code=$?
+            if [ $code -ne 0 ]; then
+              echo "::error::MAC-ENGINE-TEST (Intel): failed (exit code $code)"
+              grep -E "FAIL|engine tests:|comparison:" intel-test.log | head -15 | while IFS= read -r line; do echo "::error::MAC-ENGINE-TEST (Intel): $line"; done
+              exit 1
+            fi
+            grep -h "script comparison:" intel-test.log | while IFS= read -r line; do echo "::notice::MAC-ENGINE-TEST (Intel): $line"; done
+          else
+            echo "::notice::MAC-ENGINE-TEST (Intel): Rosetta is not on this runner, not run"
+          fi
+
+      - name: Locate the built plugins
+        id: find
+        run: |
+          AU=$(find build -type d -name "BaroqueConsort.component" | head -n 1)
+          VST3=$(find build -type d -name "BaroqueConsort.vst3" | head -n 1)
+          echo "AU:   $AU"
+          echo "VST3: $VST3"
+          test -n "$AU"   || { echo "::error::AU bundle not found";   exit 1; }
+          test -n "$VST3" || { echo "::error::VST3 bundle not found"; exit 1; }
+          echo "au=$AU"     >> "$GITHUB_OUTPUT"
+          echo "vst3=$VST3" >> "$GITHUB_OUTPUT"
+
+      - name: Check the build is universal (Apple Silicon + Intel)
+        run: |
+          for b in "${{ steps.find.outputs.au }}" "${{ steps.find.outputs.vst3 }}"; do
+            archs=$(lipo -archs "$b/Contents/MacOS/BaroqueConsort")
+            echo "$b: $archs"
+            echo "$archs" | grep -q arm64 && echo "$archs" | grep -q x86_64 || { echo "::error::ARCHS: $b is $archs"; exit 1; }
+          done
+
+      - name: Sign (ad-hoc, so Apple Silicon Macs will load it)
+        run: |
+          codesign --force --deep --sign - "${{ steps.find.outputs.au }}"
+          codesign --force --deep --sign - "${{ steps.find.outputs.vst3 }}"
+          codesign --verify --deep --strict --verbose=2 "${{ steps.find.outputs.au }}"
+          codesign --verify --deep --strict --verbose=2 "${{ steps.find.outputs.vst3 }}"
+
+      - name: Apple's AU validator (auval)
+        run: |
+          set +e
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          cp -R "${{ steps.find.outputs.au }}" "$HOME/Library/Audio/Plug-Ins/Components/"
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 3
+          auval -v aumi BqCn Pdot > auval.log 2>&1; code=$?
+          tail -n 20 auval.log
+          if [ $code -eq 0 ] && grep -q "AU VALIDATION SUCCEEDED" auval.log; then
+            echo "::notice::AUVAL: AU VALIDATION SUCCEEDED"
+          else
+            echo "::error::AUVAL: did not succeed (auval exit code $code)"
+            grep -iE "fail|error|cannot|not found" auval.log | head -8 | while IFS= read -r line; do echo "::error::AUVAL: $line"; done
+            exit 1
+          fi
+
+      # pluginval (Tracktion's open-source plugin validator) checks the AU and the VST3 the way hosts use them.
+      - name: pluginval (AU and VST3)
+        timeout-minutes: 20
+        run: |
+          set +e
+          curl -sSL --retry 3 -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q -o pluginval.zip -d pluginval-bin
+          PV="$(find pluginval-bin -type f -name pluginval -perm -u+x | head -n 1)"
+          test -n "$PV" || { echo "::error::PLUGINVAL: could not download pluginval"; exit 1; }
+          "$PV" --version 2>&1 | head -n 1 | while IFS= read -r line; do echo "::notice::PLUGINVAL version: $line"; done
+          failed=0
+          for kind in AU VST3; do
+            if [ "$kind" = "AU" ]; then TARGET="$HOME/Library/Audio/Plug-Ins/Components/BaroqueConsort.component"; else TARGET="${{ steps.find.outputs.vst3 }}"; fi
+            "$PV" --strictness-level 5 "$TARGET" > "pluginval-$kind.log" 2>&1; code=$?
+            tail -n 25 "pluginval-$kind.log"
+            if [ $code -eq 0 ]; then
+              echo "::notice::PLUGINVAL $kind: passed at strictness level 5"
+            else
+              failed=1
+              echo "::error::PLUGINVAL $kind: failed (exit code $code)"
+              grep -iE "fail|error|crash|assert" "pluginval-$kind.log" | head -12 | while IFS= read -r line; do echo "::error::PLUGINVAL $kind: $line"; done
+            fi
+          done
+          exit $failed
+
+      - name: Package
+        run: |
+          D=BaroqueConsort-macOS
+          mkdir -p $D
+          cp -R "${{ steps.find.outputs.au }}"   $D/
+          cp -R "${{ steps.find.outputs.vst3 }}" $D/
+          cp auval.log pluginval-AU.log pluginval-VST3.log $D/
+          cat > $D/INSTALL.txt <<'TXT'
+          Baroque Consort, for Logic Pro
+
+          EASY INSTALL (Audio Unit): double-click Install-Unofficial-Plugin.command in this folder.
+          It asks for your Mac password once. If macOS will not open it: right-click it, choose Open.
+
+          Then in Logic: on a software instrument track, click an empty MIDI FX slot (above the instrument)
+          > Audio Units > particledots > Baroque Consort. Press Play.
+          If it is not listed: Logic Pro > Settings > Plug-in Manager > Reset & Rescan Selection.
+
+          By hand instead: copy BaroqueConsort.component to /Library/Audio/Plug-Ins/Components/
+          (VST3, for other programs: copy BaroqueConsort.vst3 to ~/Library/Audio/Plug-Ins/VST3/)
+          TXT
+          # Easy installer for Logic (double-click; same file in every plugin)
+          cp tools/install/Install-Unofficial-Plugin.command $D/
+          chmod +x $D/Install-Unofficial-Plugin.command
+          [ -x $D/Install-Unofficial-Plugin.command ] || { echo "::error::PACKAGE missing Install-Unofficial-Plugin.command"; exit 1; }
+          cmp tools/install/Install-Unofficial-Plugin.command $D/Install-Unofficial-Plugin.command
+          ditto -c -k --keepParent $D $D.zip
+          echo "::notice::PACKAGE archs: $(lipo -archs $D/BaroqueConsort.component/Contents/MacOS/BaroqueConsort)"
+          unzip -Z $D.zip | grep -E "Install-Unofficial|INSTALL.txt|Contents/MacOS/BaroqueConsort$" | while IFS= read -r line; do echo "::notice::ZIP: $line"; done
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: BaroqueConsort-macOS
+          path: BaroqueConsort-macOS.zip
+          if-no-files-found: error
+
+      # A second way to get the package: a private DRAFT release (only people with access to the repo can see it)
+      # holding the same zip. Older drafts of this kind are removed first. A failure here does not fail the build.
+      - name: Private draft release with the package
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[] | select(.draft and (.name | startswith("Baroque Consort test build"))) | .id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+          gh release create "test-build-${GITHUB_RUN_NUMBER}" BaroqueConsort-macOS.zip --draft --target "$GITHUB_SHA" \
+            --title "Baroque Consort test build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})" \
+            --notes "Same package as the BaroqueConsort-macOS artifact of this run. Draft: not public."
+          echo "::notice::DRAFT-RELEASE: created test-build-${GITHUB_RUN_NUMBER}"
