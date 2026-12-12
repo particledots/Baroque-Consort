@@ -111,6 +111,11 @@ baroque::Settings read (const juce::AudioProcessorValueTreeState& apvts)
     s.tempoSource = v (tempoSource);
     s.bpm         = v (bpm);
     s.newSeed     = v (newSeed) != 0;
+    s.once        = v (ending) == 1;
+    s.startBar    = v (startBar);
+    s.bowLength   = v (bowLength);
+    s.swell       = v (swell);
+    s.swellDepth  = v (swellDepth);
     return s;
 }
 }

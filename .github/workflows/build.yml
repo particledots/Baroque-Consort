@@ -209,7 +209,10 @@ jobs:
           Baroque Consort, for Logic Pro
 
           EASY INSTALL (Audio Unit): double-click Install-Unofficial-Plugin.command in this folder.
-          It asks for your Mac password once. If macOS will not open it: right-click it, choose Open.
+          It asks for your Mac password once. If macOS will not open it:
+            macOS Sequoia or Tahoe: double-click it once, then open System Settings > Privacy & Security,
+            scroll down and click Open Anyway.
+            Older macOS (such as Monterey): right-click it, choose Open.
 
           Then in Logic: on a software instrument track, click an empty MIDI FX slot (above the instrument)
           > Audio Units > particledots > Baroque Consort. Press Play.

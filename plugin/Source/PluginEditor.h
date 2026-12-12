@@ -1,6 +1,6 @@
 // The Baroque Consort panel, in the gold "sections" look of Anamnesis (approved picture, 2026-12-12). Laid out at
 // 760 x 726 units and scaled as a whole by the Zoom menu. It is the whole window from the first build: controls for
-// milestones 2 and 3 are already there, dimmed and labelled, and come alive later.
+// milestone 3 are already there, dimmed and labelled, and come alive later.
 //
 // Drawing is split in two so the panel stays light to draw:
 //   - the fixed artwork (frames, titles, labels, knob arcs) is a child component drawn once into a stored picture;

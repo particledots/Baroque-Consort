@@ -10,6 +10,9 @@ namespace
     constexpr double kNoLimit = 1.0e12;
     constexpr double kEdge = 1.0e-7;   // closer than this to the cycle's right edge counts as on it
 
+    int controllerFor (int swell) { return swell == kSwellCc11 ? 11 : swell == kSwellCc1 ? 1 : swell == kSwellCc2 ? 2 : -1; }
+    int restValue (int controller) { return controller == 1 ? 0 : 127; }
+
     int offsetAt (double beat, double from, double beatsPerSample, int base, int numSamples)
     {
         const double s = (double) base + std::floor ((beat - from) / beatsPerSample + 1.0e-6);
@@ -46,10 +49,90 @@ bool Player::takeNewSeed (int& seed)
     return true;
 }
 
+void Player::resendSwell()
+{
+    for (int& v : sentValue) v = -1;
+}
+
+void Player::restSwell (int voice, int offset, double beat, std::vector<Event>& out)
+{
+    if (sentCc[voice] < 0) return;
+    out.push_back ({ offset, false, voice + 1, 0, restValue (sentCc[voice]), beat, sentCc[voice] });
+    sentCc[voice] = sentValue[voice] = -1;
+}
+
+void Player::restAllSwells (int offset, std::vector<Event>& out)
+{
+    for (int v = 0; v < kVoices; ++v) restSwell (v, offset, 0.0, out);
+}
+
+double Player::endBeat() const
+{
+    return endEighth == kNoEnd ? kNoLimit : (double) (endEighth - startEighth) * 0.5;
+}
+
+int Player::barAt (double position) const
+{
+    if (position >= endBeat()) return 0;
+    return (int) ((((long long) std::floor (position / 4.0)) + startEighth / 8) % kBars) + 1;
+}
+
+// Play Once. Follow Logic: the first time through, counted from Logic's start. Own BPM: the end of the time through it
+// is on when Once is first seen.
+void Player::updateEnd (const Settings& s)
+{
+    if (! s.once) endEighth = kNoEnd;
+    else if (source == kFollowLogic) endEighth = kEighths;
+    else if (endEighth == kNoEnd) endEighth = ((nextSlot / 2 + startEighth) / kEighths + 1) * kEighths;
+}
+
+// The Swell's ticks up to a position: every one is looked at exactly once, however Logic cuts time into blocks.
+void Player::swellUpTo (double limit, bool including, double from, double bps, int base, int numSamples,
+                        const Settings& s, int seed, std::vector<Event>& out)
+{
+    static constexpr double tick = 1.0 / kTicksPerBeat;
+    for (;;)
+    {
+        const double beat = (double) nextTick * tick;
+        if (including ? beat > limit : beat >= limit) return;
+        ++nextTick;
+
+        const int cc = s.muted ? -1 : controllerFor (s.swell);
+        bool anySent = false;
+        for (int c : sentCc) anySent = anySent || c >= 0;
+        if (cc < 0 && ! anySent) continue;
+
+        flush (beat, true, from, bps, base, numSamples, out);
+        const int offset = offsetAt (beat, from, bps, base, numSamples);
+        if (beat >= endBeat())
+        {   // the piece is over: hold the last value, then put it back once the last notes have died away
+            if (beat >= endBeat() + kSwellRestAfter && held.empty())
+                for (int v = 0; v < kVoices; ++v) restSwell (v, offset, beat, out);
+            continue;
+        }
+
+        const double eighths = beat * 2.0 + (double) startEighth;
+        const double whole = std::floor (eighths);
+        const int value = cc < 0 ? 0 : swellValue ((int) ((long long) whole % kEighths), eighths - whole, seed, s.variation, s.swellDepth);
+        for (int v = 0; v < kVoices; ++v)
+        {
+            const bool lit = v == kSinger ? s.singer : s.part[v];
+            const int want = lit ? cc : -1;
+            if (want >= 0 && (sentCc[v] != want || sentValue[v] != value))
+            {
+                out.push_back ({ offset, false, v + 1, 0, value, beat, want });
+                sentCc[v] = want;
+                sentValue[v] = value;
+            }
+        }
+    }
+}
+
 // The first slot to play from a position: one that lies no more than the tolerance behind it, and never before bar 1.
 void Player::startAt (double position)
 {
     nextSlot = std::max (0LL, (long long) std::ceil ((position - kLateTolerance) * 4.0));
+    nextTick = std::max (0LL, (long long) std::ceil ((position - kLateTolerance) * kTicksPerBeat));
 }
 
 // Ends the notes due before (or at) a position, earliest first.
@@ -75,12 +158,13 @@ void Player::segment (double from, double to, double bps, int base, int numSampl
     while ((double) nextSlot * 0.25 < to)
     {
         const double beat = (double) nextSlot * 0.25;
+        swellUpTo (beat, true, from, bps, base, numSamples, s, seed, out);   // the level is set before the note
         flush (beat, true, from, bps, base, numSamples, out);
         const int offset = offsetAt (beat, from, bps, base, numSamples);
-        const long long eighth = nextSlot / 2;
+        const long long eighth = nextSlot / 2 + startEighth;
         const double at = (nextSlot % 2) != 0 ? 0.25 : 0.0;
         ++nextSlot;
-        if (s.muted) continue;
+        if (s.muted || eighth >= endEighth) continue;
 
         const int count = eighthNotes ((int) (eighth % kEighths), seed, s.variation, s.rootPitch - kWrittenRoot, notes);
         for (int voice : order)
@@ -94,13 +178,14 @@ void Player::segment (double from, double to, double bps, int base, int numSampl
                 const int pitch = std::max (0, std::min (127, n.pitch));
                 for (std::size_t h = 0; h < held.size(); ++h)        // the same note still sounding: end it first
                     if (held[h].channel == channel && held[h].note == pitch) { release (h, offset, beat, out); break; }
-                double off = beat + n.dur;
+                double off = beat + n.dur * (s.bowLength / 100.0);
                 if (beat < limit) off = std::min (off, limit);
                 out.push_back ({ offset, true, channel, pitch, n.velocity, beat });
                 held.push_back ({ channel, pitch, off });
             }
         }
     }
+    swellUpTo (to, false, from, bps, base, numSamples, s, seed, out);
     flush (to, false, from, bps, base, numSamples, out);
 }
 
@@ -108,11 +193,12 @@ void Player::process (double sampleRate, int numSamples, const HostBlock& host, 
 {
     if (sampleRate <= 0.0) sampleRate = 44100.0;
 
-    if (s.muted) allOff (0, out);
+    if (s.muted) { allOff (0, out); restAllSwells (0, out); }
 
     if (! host.playing)
     {
         allOff (0, out);
+        restAllSwells (0, out);
         running = false;
         shownBar = 0;
         return;
@@ -133,6 +219,14 @@ void Player::process (double sampleRate, int numSamples, const HostBlock& host, 
 
     const double hostBpm = host.bpm > 0.0 ? host.bpm : 120.0;
     const double hostBps = hostBpm / (60.0 * sampleRate);
+    const int fromBar = std::max (1, std::min ((int) kBars, s.startBar));
+
+    // Swell switched off, moved to another controller, or a part unlit: what was moved goes back at once
+    for (int v = 0; v < kVoices; ++v)
+    {
+        const bool lit = v == kSinger ? s.singer : s.part[v];
+        if (sentCc[v] != (lit ? controllerFor (s.swell) : -1)) restSwell (v, 0, 0.0, out);
+    }
 
     if (! running)
     {
@@ -142,11 +236,16 @@ void Player::process (double sampleRate, int numSamples, const HostBlock& host, 
         ownPos = 0.0;
         haveExpected = false;
         nextSlot = 0;
+        nextTick = 0;
+        startEighth = (fromBar - 1) * 8;     // Own BPM keeps this until the next Play
+        endEighth = kNoEnd;
     }
     else if (s.tempoSource != source)
     {
         allOff (0, out);
         source = s.tempoSource;
+        startEighth = (fromBar - 1) * 8;
+        endEighth = kNoEnd;
         if (source == kOwnBpm)
         {   // carry on from where the piece is
             ownStarted = true;
@@ -171,15 +270,20 @@ void Player::process (double sampleRate, int numSamples, const HostBlock& host, 
             ownStarted = true;
             ownPos = 0.0;
             nextSlot = 0;
+            nextTick = 0;
         }
         const double to = ownPos + (double) (numSamples - base) * bps;
-        shownBar = (int) (((long long) std::floor (ownPos / 4.0)) % kBars) + 1;
+        updateEnd (s);
+        shownBar = barAt (ownPos);
         segment (ownPos, to, bps, base, numSamples, kNoLimit, s, seed, out);
         ownPos = to;
         return;
     }
 
-    if (! host.havePpq) { allOff (0, out); haveExpected = false; shownBar = 0; return; }
+    if (! host.havePpq) { allOff (0, out); restAllSwells (0, out); haveExpected = false; shownBar = 0; return; }
+
+    startEighth = (fromBar - 1) * 8;
+    updateEnd (s);
 
     const double from = host.ppq;
     const double to = from + (double) numSamples * hostBps;
@@ -188,7 +292,7 @@ void Player::process (double sampleRate, int numSamples, const HostBlock& host, 
         allOff (0, out);
         startAt (from);
     }
-    shownBar = from < 0.0 ? 0 : (int) (((long long) std::floor (from / 4.0)) % kBars) + 1;
+    shownBar = from < 0.0 ? 0 : barAt (from);
 
     const bool cycle = host.looping && host.loopEnd > host.loopStart;
     const double limit = cycle ? host.loopEnd - kCycleGap : kNoLimit;

@@ -8,11 +8,12 @@ five other harmonic modes are a later milestone.
 The notes are G. A. Macfarren's voice-and-piano arrangement (Mutopia Project, public domain), shared into four string
 parts plus the singer. In Logic the plugin is **Baroque Consort**, manufacturer particledots, in a MIDI FX slot.
 
-Status: **0.1.0 (milestone 1) finished: tested in Logic on both Macs on 2026-12-12, and it works.**
+Status: **0.2.0 (milestone 2) built, waiting for Bryn's test in Logic.** 0.1.0 (milestone 1) is finished: tested in
+Logic on both Macs on 2026-12-12, and it works.
 
 ## What it does
 
-Press Play in Logic and it plays: 36 bars, then it repeats.
+Press Play in Logic and it plays: 36 bars, then it repeats (or stops there: see **Ending**).
 
 | Channel | Part |
 | --- | --- |
@@ -31,13 +32,36 @@ Press Play in Logic and it plays: 36 bars, then it repeats.
   New Seed do nothing while Variation is 0, so they are dimmed.
 - **Zoom** 75 to 200 %, saved with the project.
 
+## The Playing row (0.2.0)
+
+With all of these at their defaults the plugin plays exactly what 0.1.0 played.
+
+- **Ending:** *Repeat* (default) or *Play Once*. After bar 36 the last notes finish and it goes quiet; Logic keeps
+  running. Own BPM: Stop then Play starts again, and choosing Once during a repeat finishes that time through. Follow
+  Logic: it plays one time through from Logic's start and is silent after that until the playhead is moved back.
+- **From Bar** (1 to 36, default 1): where you first come into the piece. With Repeat, after bar 36 it goes to bar 1.
+  Own BPM: Play starts at that bar, and a change made while playing waits for the next Play. Follow Logic: Logic's bar 1
+  plays that bar (From Bar 9: the singer enters on beat 2 of Logic bar 1, and the piece ends at Logic bar 28), and a
+  change applies from the next note.
+- **Bow Length** (25 to 200 %, default 100 %): all five parts, singer included. A note must end before the same pitch
+  can start again, so above about 140 % (singer 120 %) repeated notes have no gap between them; where the pitch changes,
+  the old note rings over the new one.
+- **Swell** (Off by default, CC 11 Expression, CC 1 Mod Wheel or CC 2 Breath) and **Depth** (0 to 100 %): for sounds
+  that ignore how hard a note is played. It sends each chord's rise and fall in loudness, on each lit part's channel.
+  A chord that lasts one eighth has no time to rise. The extra weight on beats 1 and 3 stays in the notes only. The top
+  is 127; the bottom is 64 at 100 % Depth, 96 at 50 %, and at 0 % it stays at 127.
+- **Swell tidies up after itself.** Stop, bypass, Swell off, another controller or an unlit part put CC 11 and CC 2 back
+  to 127 and CC 1 back to 0. After Play Once this happens two beats after the end, so a fading sound does not jump in
+  level. With Swell off from the start nothing is sent.
+
 ## Five sounds in Logic
 
 1. Make a software instrument track with a bass sound and put Baroque Consort in its MIDI FX slot.
 2. In the plugin leave only **Bass** lit.
 3. Make four copies of the track with **New Track with Duplicate Settings**.
 4. On each copy choose a sound and light only that track's part (Alto, Top, Tenor, Singer).
-5. Keep Tempo, BPM, Key, Variation and Seed the same on all five.
+5. Keep Tempo, BPM, Key, Variation, Seed, Ending and From Bar the same on all five. Bow Length, Swell and Depth may
+   differ from part to part.
 
 Logic only sends the tracks' instruments what their own copy of the plugin makes, which is why each track has one.
 
@@ -49,6 +73,7 @@ Logic only sends the tracks' instruments what their own copy of the plugin makes
   piece is in 4/4, so a project with other bar lengths will not line up with Logic's bar numbers.
 - Changing a control: sounding notes finish, the change applies from the next note. No control sends a note by itself.
 - Stop, bypass, All Notes Off and reset end every note the plugin has sent. Other MIDI passes through unchanged.
+- The bar strip shows the bar of the piece being played. After Play Once it shows no bar.
 - Choosing one of the five unbuilt modes (by automation) leaves Cold Song playing, and the panel says so.
 - A note that starts again while the same note is still sounding on that channel ends the first one.
 
@@ -69,14 +94,13 @@ Two defaults differ: Key starts at the written key (the script: 50) and Harmonic
 
 The list is complete from 0.1.0, so later milestones add nothing in between: saved projects and automation stay good.
 Controls 1 to 23 are the script's, with its names, ranges and menus. 24 to 29 are the plugin's own (Tempo, BPM, the
-four part switches), 30 to 34 are milestone 2's. The exact list is `check/golden/layout-0.1.0.txt`. Seed and Force New
+four part switches), 30 to 34 are the Playing row. The exact list is `check/golden/layout-0.1.0.txt`. Seed and Force New
 Seed cannot be automated, as in the script.
 
 ## Milestones
 
 1. **This one.** All of Cold Song, the whole window, all controls reserved.
-2. Expression swell (loudness rise and fall sent as a controller), play once or repeat, start at bar 1 to 36, bow
-   length.
+2. The Playing row: Swell, play once or repeat, start at bar 1 to 36, bow length. **Built, to be tested.**
 3. The five other harmonic modes, matching the script.
 
 ## Later
@@ -100,7 +124,10 @@ Logic Pro 10.7.8), using the build of commit `d270547`. Everything worked as des
 - **Engine test:** the player's transport rules and a stuck-note fuzz.
 - **Script comparison** (`tools/scripter/test/compare.js`): the Scripter script, run in a small stand-in for Logic, and
   the plugin's engine get the same blocks of time and settings; every note's start, end, channel, pitch and velocity
-  must match. The note table is generated from the script and checked against it.
+  must match. The note table is generated from the script and checked against it. The Playing row, which the script
+  does not have, is held against the script's notes changed only as each control says (started later, lengths
+  multiplied, cut after bar 36, the controller following the script's own loudness); and at their defaults the engine
+  must send exactly what 0.1.0 sent.
 - **Plugin check** (`check/`): control list and saved state against golden files, MIDI path, automation of every
   control, stuck-note fuzz, and the panel (title fits at every zoom, nothing overlaps, redrawing is cheap).
 - **macOS:** universal build (Apple Silicon and Intel), ad-hoc signed, Apple's `auval` and Tracktion's `pluginval`.

@@ -8,6 +8,16 @@
 // Own BPM: the player has its own clock. Play starts the piece from the beginning, Stop ends it, and Logic's cycle and
 // playhead moves are ignored. Follow Logic: the piece position is Logic's song position.
 // Before bar 1 (a count-in) nothing sounds (approved fix b).
+//
+// Milestone 2. All four leave the notes exactly as they were when at their defaults.
+//   From Bar:   which bar of the piece the position above starts in. Timing is not moved, only what is played there.
+//               Own BPM takes it at Play; Follow Logic takes it at once (Logic's bar 1 plays that bar).
+//   Ending:     Play Once stops after bar 36. Own BPM finishes the time through it is on; Follow Logic plays only the
+//               first time through from Logic's start.
+//   Bow Length: every note's length, 25 to 200 %.
+//   Swell:      a controller (CC 11, 1 or 2) on each lit part's channel, updated every 32nd of a quarter note when it
+//               changes. Whatever was sent is put back to rest when it is no longer wanted: CC 11 and 2 to 127, CC 1
+//               to 0. With Swell off nothing is ever sent.
 #pragma once
 
 #include <baroque/ColdSong.h>
@@ -17,6 +27,7 @@
 namespace baroque
 {
     enum TempoSource { kOwnBpm = 0, kFollowLogic = 1 };
+    enum SwellTo { kSwellOff = 0, kSwellCc11 = 1, kSwellCc1 = 2, kSwellCc2 = 3 };
 
     // What Logic says at the start of an audio block.
     struct HostBlock
@@ -40,6 +51,11 @@ namespace baroque
         int bpm = 40;                      // used with Own BPM
         bool newSeed = false;              // New Seed pressed and not yet taken in by the wrapper
         bool muted = false;                // bypassed: the clock runs on, nothing sounds
+        bool once = false;                 // Ending: Play Once
+        int startBar = 1;                  // 1 to 36
+        int bowLength = 100;               // percent, 25 to 200
+        int swell = kSwellOff;
+        int swellDepth = 100;              // 0 to 100
     };
 
     struct Event
@@ -49,11 +65,14 @@ namespace baroque
         int channel = 1;                   // 1 to 5
         int note = 60;
         int velocity = 0;
-        double beat = 0.0;                 // piece position, for the tests
+        double beat = 0.0;                 // position since bar 1 of Logic or of the own clock, for the tests
+        int controller = -1;               // 0 or more: a control change, not a note; its value is in velocity
     };
 
     inline constexpr double kLateTolerance = 0.02;   // quarter notes: a slot this far behind Logic's position still plays
     inline constexpr double kCycleGap = 0.001;       // the script ends notes this far before the cycle's right edge
+    inline constexpr int kTicksPerBeat = 32;         // how often the Swell is looked at
+    inline constexpr double kSwellRestAfter = 2.0;   // quarter notes after Play Once ends, so no tail jumps in level
 
     class Player
     {
@@ -65,12 +84,13 @@ namespace baroque
 
         void allOff (int offset, std::vector<Event>& out);                       // end every note that was started
         void allOffChannel (int channel, int offset, std::vector<Event>& out);   // the same, one channel
+        void resendSwell();                  // send the Swell's value again even if it has not changed
 
         // True once after New Seed was taken: the wrapper then writes the new Seed and lets the button go.
         bool takeNewSeed (int& seed);
 
         int heldCount() const { return (int) held.size(); }
-        int bar() const { return shownBar; }             // 1 to 36, or 0 when nothing is running
+        int bar() const { return shownBar; }             // 1 to 36 of the piece, or 0 when nothing is playing
 
     private:
         struct Held { int channel, note; double off; };
@@ -88,6 +108,21 @@ namespace baroque
         bool reseedLatched = false;
         int reseedFrom = -1, reseedTo = -1;  // until the Seed control shows the new value
         bool reseedReady = false;
+
+        static constexpr long long kNoEnd = 1LL << 60;
+        int startEighth = 0;                 // From Bar, as eighths of the piece
+        long long endEighth = kNoEnd;        // Play Once: the eighth of the piece (counting repeats) where it ends
+        long long nextTick = 0;              // the next Swell tick
+        int sentCc[kVoices] = { -1, -1, -1, -1, -1 };     // per part: the controller we have moved, or -1
+        int sentValue[kVoices] = { -1, -1, -1, -1, -1 };
+
+        double endBeat() const;              // the position where Play Once ends
+        int barAt (double position) const;
+        void updateEnd (const Settings&);
+        void restSwell (int voice, int offset, double beat, std::vector<Event>& out);
+        void restAllSwells (int offset, std::vector<Event>& out);
+        void swellUpTo (double limit, bool including, double from, double beatsPerSample, int base, int numSamples,
+                        const Settings&, int seed, std::vector<Event>& out);
 
         void startAt (double position);
         void segment (double from, double to, double beatsPerSample, int base, int numSamples, double limit,

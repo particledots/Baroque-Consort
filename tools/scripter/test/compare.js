@@ -10,6 +10,11 @@
 // and the plugin's own rules, which the script has no equivalent for: the Bass/Alto/Top/Tenor part switches, the
 // own-BPM clock (the script is run with its beats), and "a note that starts again while still sounding is ended
 // first" (possible only when a control moves in the middle of an eighth).
+//
+// Milestone 2's controls are not in the script, so each is held against the script's notes changed in the one way the
+// control says: From Bar = the script started that many bars later; Bow Length = every length multiplied; Play Once =
+// cut after bar 36; Swell = the same notes, with a controller that follows the script's own velocities. And with all
+// four at their defaults the engine must send exactly what 0.1.0 sent (a fingerprint taken from the 0.1.0 engine).
 'use strict';
 const { spawnSync } = require ('child_process');
 const { makeHost } = require ('./harness');
@@ -22,7 +27,8 @@ const rand = () => { rng = (rng * 1664525 + 1013904223) >>> 0; return rng / 4294
 const randInt = (lo, hi) => lo + Math.floor (rand() * (hi - lo + 1));
 const pick = (a) => a[randInt (0, a.length - 1)];
 
-const defaults = () => ({ root: 48, seed: 2468, variation: 0, singer: 1, part: [1, 1, 1, 1], source: 1, bpm: 40, newSeed: 0 });
+const defaults = () => ({ root: 48, seed: 2468, variation: 0, singer: 1, part: [1, 1, 1, 1], source: 1, bpm: 40, newSeed: 0,
+    once: 0, startBar: 1, bowLength: 100, swell: 0, depth: 100 });
 const randomSettings = () => Object.assign (defaults(), {
     root: randInt (36, 64), seed: randInt (1000, 9999), variation: pick ([0, 1, 37, 100, randInt (0, 100)]),
     singer: rand() < 0.8 ? 1 : 0, part: [0, 0, 0, 0].map (() => (rand() < 0.85 ? 1 : 0)) });
@@ -68,7 +74,7 @@ function engineInput (steps)
     const lines = ['S'];
     for (const st of steps) {
         const s = st.s;
-        lines.push (`P ${s.root} ${s.seed} ${s.variation} ${s.singer} ${s.part.join (' ')} ${s.source} ${s.bpm} ${s.newSeed}`);
+        lines.push (`P ${s.root} ${s.seed} ${s.variation} ${s.singer} ${s.part.join (' ')} ${s.source} ${s.bpm} ${s.newSeed} ${s.once} ${s.startBar} ${s.bowLength} ${s.swell} ${s.depth}`);
         lines.push (`B ${st.playing === false ? 0 : 1} 1 ${st.ppq} ${st.hostBpm} ${st.n} ${st.loop ? 1 : 0} ${st.loop ? st.loop[0] : 0} ${st.loop ? st.loop[1] : 0}`);
     }
     lines.push ('E');
@@ -81,15 +87,20 @@ function engineRun (scenarios)
     const r = spawnSync (dump, { input: input.join ('\n') + '\n', encoding: 'utf8', maxBuffer: 1 << 30 });
     if (r.status !== 0) { console.error ('engine failed', r.status, r.stdout.slice (-500), r.stderr); process.exit (1); }
     const all = [];
-    let notes = [], open = new Map(), count = 0;
+    let notes = [], open = new Map(), count = 0, controls = [], level = {};
     for (const line of r.stdout.split ('\n')) {
-        if (line === 'E') { all.push ({ notes, stillOn: count }); notes = []; open = new Map(); count = 0; continue; }
+        if (line === 'E') { all.push ({ notes, controls, stillOn: count }); notes = []; controls = []; level = {}; open = new Map(); count = 0; continue; }
         if (! line) continue;
+        if (line[0] === 'C') {
+            const [, beat, ch, cc, v] = line.split (' ').map (Number);
+            controls.push ({ beat, ch, cc, v }); level[ch] = v;
+            continue;
+        }
         const [on, beat, ch, p, v] = line.split (' ').map (Number);
         const key = ch * 128 + p;
         if (on) {
             if (open.has (key)) throw new Error ('engine started a note twice');
-            const n = { on: beat, off: null, ch, p, v };
+            const n = { on: beat, off: null, ch, p, v, level: level[ch] };
             open.set (key, n); notes.push (n); ++count;
         } else {
             const n = open.get (key);
@@ -280,6 +291,104 @@ for (const source of [1, 0]) {   // b: a count-in, first Play and Play after a S
     fixes.push (['c', a.length > 1000, 'kept as it is']);
 }
 
+// ---- 6 to 9. milestone 2 -------------------------------------------------------------------------------------------
+const older = scenarios.length;       // everything above is what 0.1.0 was tested with: it must come out as it did then
+
+// The script, started (startBar - 1) bars later, with its beats brought back.
+function laterScript (steps, startBar)
+{
+    const off = 4 * (startBar - 1);
+    return scriptNotes (forScript (steps).map ((st) => Object.assign ({}, st, { sFrom: st.sFrom + off })))
+        .map ((n) => Object.assign (n, { on: n.on - off, off: n.off - off }));
+}
+const longer = (notes, percent) => notes.map ((n) => Object.assign (n, { off: n.on + (n.off - n.on) * percent / 100 }));
+const extraSettings = (source, extra) => Object.assign (randomSettings(), source ? {} : { source: 0, bpm: randInt (20, 200) }, extra);
+
+for (let i = 0; i < 48; ++i) {      // From Bar, both tempo settings, round the repeat
+    const startBar = i < 4 ? [2, 9, 36, 36][i] : randInt (1, 36);
+    const s = extraSettings (i % 2, { startBar });
+    const steps = walk (s, { beats: 160, minN: 1024, maxN: 8192, hostBpm: pick ([40, 87, 120]) });
+    add (`from bar ${startBar} #${i}`, steps, 156, () => cutOverlaps (laterScript (steps, startBar)));
+}
+for (let i = 0; i < 48; ++i) {      // Bow Length
+    const bowLength = i < 6 ? [25, 25, 139, 140, 200, 200][i] : randInt (25, 200);
+    const s = extraSettings (i % 2, { bowLength });
+    const steps = walk (s, { beats: 146, minN: 1024, maxN: 8192, hostBpm: pick ([40, 87, 120]) });
+    add (`bow ${bowLength} #${i}`, steps, 144, () => cutOverlaps (longer (scriptNotes (forScript (steps)), bowLength)));
+}
+for (let i = 0; i < 24; ++i) {      // Play Once: nothing after bar 36, however long Logic runs on
+    const startBar = i < 2 ? 1 : randInt (1, 36);
+    const end = 4 * (37 - startBar);
+    const s = extraSettings (i % 2, { once: 1, startBar });
+    const steps = walk (s, { beats: end + 60, minN: 1024, maxN: 8192, hostBpm: 120 });
+    add (`once from ${startBar} #${i}`, steps, 1e9, () => cutOverlaps (laterScript (steps, startBar)).filter ((n) => n.on < end));
+}
+for (let i = 0; i < 12; ++i) {      // Own BPM: Once chosen during the second time through finishes that time
+    const s = Object.assign (randomSettings(), { source: 0, bpm: randInt (60, 200) });
+    const steps = walk (s, { beats: 330, minN: 1024, maxN: 4096 });
+    const at = 150 + 10 * i;
+    for (const st of steps) if (st.sFrom >= at) st.s = Object.assign ({}, st.s, { once: 1 });
+    add (`once chosen at ${at}`, steps, 1e9, () => cutOverlaps (scriptNotes (forScript (steps))).filter ((n) => n.on < 288));
+}
+const swells = [];
+for (let i = 0; i < 36; ++i) {      // Swell: the notes do not change
+    const s = extraSettings (i % 2, { swell: 1 + (i % 3), depth: i < 6 ? 100 : pick ([0, 25, 50, 100]), startBar: i < 6 ? 1 : randInt (1, 36) });
+    const steps = walk (s, { beats: 146, minN: 256, maxN: 8192, hostBpm: pick ([40, 87, 120]) });
+    swells.push ({ index: scenarios.length, s });
+    add (`swell ${i}`, steps, 144, () => cutOverlaps (laterScript (steps, s.startBar)));
+}
+
+// The controller is where the script's loudness is, at every bass note (the bass carries the script's velocity as it
+// is: 62 + 30 x the chord's rise or fall, + 8 on beats 1 and 3). It is set before the note, on every part alike.
+function checkSwells (results)
+{
+    let looked = 0, lowest = 127, highest = 0;
+    for (const { index, s } of swells) {
+        const { notes, controls } = results[index];
+        const cc = [0, 11, 1, 2][s.swell];
+        if (controls.some ((c) => c.cc !== cc)) fail (`swell: a controller other than CC ${cc}`);
+        const parts = [s.part[0], s.part[1], s.part[2], s.part[3], s.singer];
+        for (let ch = 1; ch <= 5; ++ch) {
+            const got = controls.filter ((c) => c.ch === ch);
+            if ((got.length > 0) !== !! parts[ch - 1]) fail (`swell: channel ${ch} is ${parts[ch - 1] ? 'lit and got nothing' : 'unlit and got a controller'}`);
+        }
+        const first = controls.length ? controls[0].ch : 0;
+        for (let ch = first + 1; ch <= 5; ++ch)
+            if (parts[ch - 1] && controls.filter ((c) => c.ch === ch).map ((c) => `${c.beat} ${c.v}`).join () !==
+                                controls.filter ((c) => c.ch === first).map ((c) => `${c.beat} ${c.v}`).join ())
+                fail (`swell: channels ${first} and ${ch} differ`);
+        for (const n of notes) {
+            if (n.ch !== 1 || n.on >= 144) continue;
+            const eighth = Math.round (n.on * 2) + 8 * (s.startBar - 1);
+            const curve = (n.v - 62 - (eighth % 4 === 0 ? 8 : 0)) / 30;
+            const want = 127 - (s.depth / 100) * 63 * (1 - curve);
+            ++looked;
+            if (n.level === undefined || Math.abs (n.level - want) > 1.6) fail (`swell: at beat ${n.on} the controller is ${n.level}, the script's loudness says ${want.toFixed (1)}`);
+        }
+        if (s.depth === 100) for (const c of controls) { lowest = Math.min (lowest, c.v); highest = Math.max (highest, c.v); }
+    }
+    if (looked < 1000 || lowest !== 64 || highest !== 127) fail (`swell: ${looked} notes looked at, values ${lowest} to ${highest}`);
+    console.log (`swell: controller matches the script's loudness at ${looked} bass notes, ${lowest} to ${highest} at full depth`);
+}
+
+// What 0.1.0 sent for the runs it was tested with: every note-on in order with its length, channel, pitch, velocity.
+const FINGERPRINT_010 = '40fdbdc116695b2c290cf158437fd13937662cc5d82c123687a23926ed81f5f5';
+function checkAsBefore (results)
+{
+    const hash = require ('crypto').createHash ('sha256');
+    let notes = 0, controls = 0;
+    for (const r of results.slice (0, older)) {
+        for (const n of r.notes) hash.update (fmt (n) + '\n');
+        hash.update ('E\n');
+        notes += r.notes.length;
+        controls += r.controls.length;
+    }
+    const got = hash.digest ('hex');
+    if (got !== FINGERPRINT_010) fail (`defaults: not what 0.1.0 played (fingerprint ${got})`);
+    if (controls) fail (`defaults: ${controls} controller messages with Swell off`);
+    console.log (`defaults: ${older} runs, ${notes} notes, the same as 0.1.0, no controller sent`);
+}
+
 // ---- run ----------------------------------------------------------------------------------------------------------------
 const results = engineRun (scenarios);
 if (results.length !== scenarios.length) { console.error ('engine answered', results.length, 'of', scenarios.length); process.exit (1); }
@@ -298,6 +407,8 @@ scenarios.forEach ((sc, i) => {
     }
     same (sc.name, list (ref, until), list (got, until));
 });
+checkSwells (results);
+checkAsBefore (results);
 for (const [name, ok, what] of fixes) {
     if (! ok) fail (`fix ${name}: the script did not show the expected behaviour (${what})`);
     else console.log (`fix ${name}: ${what}`);

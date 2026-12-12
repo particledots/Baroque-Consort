@@ -1,9 +1,10 @@
 // Reads scenarios on stdin and writes the engine's events. Used by tools/scripter/test/compare.js.
 //   S                                   a fresh player
-//   P root seed variation singer bass alto top tenor tempoSource bpm newSeed
+//   P root seed variation singer bass alto top tenor tempoSource bpm newSeed once startBar bowLength swell swellDepth
 //   B playing havePpq ppq hostBpm numSamples looping loopStart loopEnd
 //   E                                   end of the scenario
-// Output per scenario: one line per event "on beat channel note velocity" (on = 1 or 0), then "E".
+// Output per scenario: one line per event "on beat channel note velocity" (on = 1 or 0), or for a control change
+// "C beat channel controller value", then "E".
 // New Seed: as the plugin does, the Seed control follows a few blocks after the player took it.
 
 #include <baroque/Player.h>
@@ -40,7 +41,10 @@ int main()
         else if (tag == "P")
         {
             int singer = 1, p0 = 1, p1 = 1, p2 = 1, p3 = 1, fresh = 0, seed = 0;
-            in >> s.rootPitch >> seed >> s.variation >> singer >> p0 >> p1 >> p2 >> p3 >> s.tempoSource >> s.bpm >> fresh;
+            int once = 0;
+            in >> s.rootPitch >> seed >> s.variation >> singer >> p0 >> p1 >> p2 >> p3 >> s.tempoSource >> s.bpm >> fresh
+               >> once >> s.startBar >> s.bowLength >> s.swell >> s.swellDepth;
+            s.once = once != 0;
             s.seed = seedWritten ? writtenSeed : seed;   // after New Seed, the Seed control keeps the new value
             s.singer = singer != 0;
             s.part[0] = p0 != 0; s.part[1] = p1 != 0; s.part[2] = p2 != 0; s.part[3] = p3 != 0;
@@ -59,7 +63,8 @@ int main()
             {
                 if (e.offset < last || e.offset >= std::max (1, n)) { std::printf ("BADOFFSET %d %d %d\n", e.offset, last, n); return 1; }
                 last = e.offset;
-                std::printf ("%d %.9f %d %d %d\n", e.on ? 1 : 0, e.beat, e.channel, e.note, e.velocity);
+                if (e.controller >= 0) std::printf ("C %.9f %d %d %d\n", e.beat, e.channel, e.controller, e.velocity);
+                else                   std::printf ("%d %.9f %d %d %d\n", e.on ? 1 : 0, e.beat, e.channel, e.note, e.velocity);
             }
             int seed = 0;
             if (player->takeNewSeed (seed)) { pendingSeed = seed; wait = 3; }

@@ -21,6 +21,11 @@ namespace baroque
     // The script's eighthNotes(). index is 0 to kEighths - 1; variation 0 to 100. Returns how many notes were written.
     int eighthNotes (int index, int seed, int variation, int transpose, Note (&out)[kMaxNotesPerEighth]);
 
+    // Milestone 2's Swell: the rise and fall the script gives the notes' loudness, as a controller value. index is the
+    // eighth (0 to kEighths - 1), within how far into it (0 to under 1). The top is always 127; depth 0 to 100 sets
+    // how far it dips (100: down to 64).
+    int swellValue (int index, double within, int seed, int variation, int depth);
+
     // The script's deriveNextSeed(), used by New Seed.
     int deriveNextSeed (int seed);
 }

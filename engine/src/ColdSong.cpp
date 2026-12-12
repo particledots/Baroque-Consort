@@ -33,6 +33,14 @@ namespace
     const Runs runs;   // made once, before any audio runs
 
     int roundHalfUp (double v) { return (int) std::floor (v + 0.5); }   // JavaScript's Math.round
+
+    // How a chord's loudness moves from its start (frac 0) to its last eighth (frac 1): 0 quiet to 1 loud.
+    double chordCurve (int runStart, int seed, double amt, double frac)
+    {
+        int shape = 0;   // 0 grow (the usual), 1 fade, 2 swell then fall
+        if (scriptRand (seed, runStart, 1) < amt * 0.6) shape = scriptRand (seed, runStart, 2) < 0.5 ? 1 : 2;
+        return shape == 0 ? frac : shape == 1 ? 1.0 - frac : 1.0 - std::abs (frac * 2.0 - 1.0);
+    }
 }
 
 double scriptRand (int seed, int a, int b)
@@ -62,9 +70,7 @@ int eighthNotes (int i, int seed, int variation, int transpose, Note (&out)[kMax
     const double amt = variation / 100.0;
     const double frac = runLen > 1 ? (double) pos / (double) (runLen - 1) : 0.0;
 
-    int shape = 0;   // 0 grow (the usual), 1 fade, 2 swell then fall
-    if (scriptRand (seed, runStart, 1) < amt * 0.6) shape = scriptRand (seed, runStart, 2) < 0.5 ? 1 : 2;
-    const double curve = shape == 0 ? frac : shape == 1 ? 1.0 - frac : 1.0 - std::abs (frac * 2.0 - 1.0);
+    const double curve = chordCurve (runStart, seed, amt, frac);
     const double vel = 62.0 + 30.0 * curve + (i % 4 == 0 ? 8 : 0);
 
     const bool shiver = scriptRand (seed, runStart, 3) < amt * 0.25;   // two quick bows per eighth
@@ -106,5 +112,15 @@ int eighthNotes (int i, int seed, int variation, int transpose, Note (&out)[kMax
                 out[n++] = { v, p, 0.0, v == 4 ? 0.42 : 0.36, level };
         }
     return n;
+}
+
+int swellValue (int i, double within, int seed, int variation, int depth)
+{
+    if (i < 0 || i >= kEighths) return 127;
+    const int runStart = runs.start[i], runLen = runs.len[i];
+    // A smooth line from the chord's first eighth to the start of its last, which is where the notes' loudness arrives.
+    const double frac = runLen > 1 ? std::min (1.0, ((double) (i - runStart) + within) / (double) (runLen - 1)) : 0.0;
+    const double curve = chordCurve (runStart, seed, variation / 100.0, frac);
+    return roundHalfUp (127.0 - (depth / 100.0) * 63.0 * (1.0 - curve));
 }
 }

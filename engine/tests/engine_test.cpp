@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <map>
 #include <random>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace baroque;
@@ -26,10 +28,16 @@ static int failures = 0;
         }                                                                  \
     } while (0)
 
-// An instrument listening: every start needs a free note, every end a sounding one, offsets in order.
+// Where a controller rests: CC 11 and CC 2 full, the mod wheel down.
+static int restOf (int controller) { return controller == 1 ? 0 : 127; }
+
+// An instrument listening: every start needs a free note, every end a sounding one, offsets in order. It remembers
+// where every controller was left.
 struct Instrument
 {
     std::map<int, int> on;
+    std::map<std::pair<int, int>, int> cc;     // channel and controller number -> value
+    int moved() const { int n = 0; for (auto& c : cc) n += c.second != restOf (c.first.second) ? 1 : 0; return n; }
     void take (const std::vector<Event>& ev, int numSamples)
     {
         int last = 0;
@@ -37,6 +45,13 @@ struct Instrument
         {
             CHECK (e.offset >= last && e.offset < std::max (1, numSamples), "offset %d after %d in a block of %d", e.offset, last, numSamples);
             last = e.offset;
+            if (e.controller >= 0)
+            {
+                CHECK (e.controller == 1 || e.controller == 2 || e.controller == 11, "controller %d", e.controller);
+                CHECK (e.channel >= 1 && e.channel <= 5 && e.velocity >= 0 && e.velocity <= 127, "channel %d value %d", e.channel, e.velocity);
+                cc[{ e.channel, e.controller }] = e.velocity;
+                continue;
+            }
             const int key = e.channel * 128 + e.note;
             if (e.on) { CHECK (! on.count (key), "started twice"); CHECK (e.velocity >= 1 && e.velocity <= 127, "velocity %d", e.velocity); on[key] = 1; }
             else      { CHECK (on.count (key), "ended without start"); on.erase (key); }
@@ -52,6 +67,163 @@ static std::vector<Event> block (Player& p, const HostBlock& h, const Settings& 
 }
 static HostBlock at (double ppq, double bpm = 120.0) { HostBlock h; h.playing = true; h.havePpq = true; h.ppq = ppq; h.bpm = bpm; return h; }
 static int ons (const std::vector<Event>& v) { int n = 0; for (auto& e : v) n += e.on ? 1 : 0; return n; }
+
+// Plays from where the player is for a number of quarter notes; returns everything it sent.
+static std::vector<Event> playFor (Player& p, const Settings& s, double& ppq, double beats, Instrument* in = nullptr,
+                                   int n = 1024, double bpm = 120.0)
+{
+    std::vector<Event> all;
+    const double end = ppq + beats;
+    while (ppq < end - 1.0e-9)
+    {
+        const auto ev = block (p, at (ppq, bpm), s, n);
+        if (in != nullptr) in->take (ev, n);
+        all.insert (all.end(), ev.begin(), ev.end());
+        ppq += n * bpm / (60.0 * 48000.0);
+    }
+    return all;
+}
+static double lastOnBeat (const std::vector<Event>& v) { double b = -1.0; for (auto& e : v) if (e.on) b = e.beat; return b; }
+static int ccs (const std::vector<Event>& v) { int n = 0; for (auto& e : v) n += e.controller >= 0 ? 1 : 0; return n; }
+
+static void testFromBar()
+{
+    // the singer comes in on the second beat of bar 9, so starting there brings them in one beat after Play
+    Player p; Settings s; s.startBar = 9;
+    double early = 0.0;
+    const auto opening = playFor (p, s, early, 1.25, nullptr, 1024, 40.0);
+    bool sang = false;
+    for (auto& e : opening) sang = sang || (e.on && e.channel == 5 && e.beat == 1.0);
+    CHECK (sang && p.bar() == 9, "own clock starts at bar 9 (bar %d)", p.bar());
+    block (p, HostBlock(), s);
+    block (p, at (0.0), s);
+    s.startBar = 1;
+    double ppq = 0.0;
+    playFor (p, s, ppq, 4.5, nullptr, 1024, 40.0);
+    CHECK (p.bar() == 10, "Own BPM: a change while playing waits (bar %d)", p.bar());
+    block (p, HostBlock(), s);
+    CHECK (ons (block (p, at (0.0), s)) == 4 && p.bar() == 1, "and applies at the next Play");
+
+    Player f; Settings fs; fs.tempoSource = kFollowLogic;
+    block (f, at (0.0), fs);
+    CHECK (f.bar() == 1, "bar %d", f.bar());
+    fs.startBar = 9;
+    block (f, at (4.0), fs);
+    CHECK (f.bar() == 10, "Follow Logic: applies at once (Logic bar 2 is bar %d)", f.bar());
+}
+
+static void testOnce()
+{
+    for (int source = 0; source < 2; ++source)
+        for (int startBar : { 1, 9, 36 })
+        {
+            Player p; Settings s; s.once = true; s.startBar = startBar; s.tempoSource = source; s.bpm = 120;
+            Instrument in;
+            double ppq = 0.0;
+            const double end = 4.0 * (37 - startBar);
+            const auto ev = playFor (p, s, ppq, end + 40.0, &in);
+            CHECK (std::abs (lastOnBeat (ev) - (end - 0.5)) < 1.0e-9, "source %d from %d: last note at %f", source, startBar, lastOnBeat (ev));
+            CHECK (in.on.empty() && p.bar() == 0, "source %d from %d: quiet after (bar %d)", source, startBar, p.bar());
+            // back to Repeat: picks up in time
+            s.once = false;
+            const auto again = playFor (p, s, ppq, 8.0, &in);
+            CHECK (ons (again) > 0 && again.front().beat >= end + 40.0 - 0.6, "Repeat again (%f)", again.empty() ? -1.0 : again.front().beat);
+            // and Stop then Play starts over
+            block (p, HostBlock(), s);
+            s.once = true;
+            CHECK (ons (block (p, at (0.0), s)) > 0 && p.bar() == startBar, "plays again (bar %d)", p.bar());
+        }
+    // Follow Logic: moving the playhead back plays it again
+    Player f; Settings fs; fs.once = true; fs.tempoSource = kFollowLogic;
+    CHECK (ons (block (f, at (144.0), fs)) == 0, "past the end: silent");
+    CHECK (ons (block (f, at (140.0), fs)) > 0 && f.bar() == 36, "back in bar 36");
+}
+
+static void testBowLength()
+{
+    for (int percent : { 25, 100, 139, 200 })
+    {
+        Player p; Settings s; s.bowLength = percent; s.bpm = 120;
+        for (int v = 1; v < 4; ++v) s.part[v] = false;
+        s.singer = false;                                   // the bass alone: it starts again every eighth
+        double ppq = 0.0;
+        const auto ev = playFor (p, s, ppq, 4.0, nullptr, 64);
+        double on = -1.0, off = -1.0;
+        for (auto& e : ev)
+        {
+            if (e.on && on < 0.0) on = e.beat;
+            if (! e.on && off < 0.0) off = e.beat;
+        }
+        const double want = std::min (0.5, 0.36 * percent / 100.0);      // the next note on the same pitch ends it
+        CHECK (on == 0.0 && std::abs (off - want) < 1.0e-9, "bow %d%%: first note ends at %f, wanted %f", percent, off, want);
+    }
+}
+
+static void testSwell()
+{
+    Instrument in;
+    Player p; Settings s; s.bpm = 120;
+    double ppq = 0.0;
+    CHECK (ccs (playFor (p, s, ppq, 20.0, &in)) == 0, "Swell off: nothing sent");
+
+    s.swell = kSwellCc11;
+    in.take (block (p, HostBlock(), s), 512);
+    auto first = block (p, at (0.0), s);
+    CHECK (ccs (first) == 5 && first.front().controller == 11 && first.front().offset == 0, "the level is set before the first note (%d)", ccs (first));
+    in.take (first, 512);
+    ppq = 512 * 120.0 / (60.0 * 48000.0);
+    playFor (p, s, ppq, 20.0, &in);
+    CHECK (in.moved() > 0 || ! in.cc.empty(), "moving");
+
+    // another controller: the old one goes back to rest
+    s.swell = kSwellCc1;
+    playFor (p, s, ppq, 1.0, &in);
+    for (int ch = 1; ch <= 5; ++ch) CHECK ((in.cc[{ ch, 11 }] == 127), "CC 11 back to full on channel %d", ch);
+    CHECK ((in.cc.count ({ 1, 1 }) == 1), "CC 1 sent");
+    // a part unlit: its channel goes back, the others carry on
+    s.part[2] = false;
+    playFor (p, s, ppq, 1.0, &in);
+    CHECK ((in.cc[{ 3, 1 }] == 0), "channel 3 back to rest, %d", in.cc[{ 3, 1 }]);
+    s.part[2] = true;
+    // bypass, Stop and Swell off all leave every controller at rest
+    for (int how = 0; how < 3; ++how)
+    {
+        for (int kind : { kSwellCc11, kSwellCc1, kSwellCc2 })
+        {
+            s.swell = kind; s.muted = false;
+            playFor (p, s, ppq, 0.3, &in);
+            if (how == 0) { s.muted = true;       in.take (block (p, at (ppq), s), 512); }
+            if (how == 1) { HostBlock stopped;    in.take (block (p, stopped, s), 512); }
+            if (how == 2) { s.swell = kSwellOff;  in.take (block (p, at (ppq), s), 512); }
+            CHECK (in.moved() == 0, "way %d, controller %d: %d channels left moved", how, kind, in.moved());
+            s.muted = false;
+        }
+    }
+
+    // Play Once: put back two quarter notes after the end, not before
+    for (int kind : { kSwellCc11, kSwellCc1 })
+    {
+        Player q; Settings o; o.once = true; o.startBar = 36; o.swell = kind; o.bpm = 120;
+        Instrument heard;
+        double at0 = 0.0;
+        const auto ev = playFor (q, o, at0, 12.0, &heard, 256);
+        double rested = -1.0;
+        for (auto& e : ev) if (e.controller >= 0 && e.velocity == restOf (e.controller) && e.beat >= 3.9) { rested = e.beat; break; }
+        if (kind == kSwellCc1) CHECK (std::abs (rested - 6.0) < 0.05, "mod wheel back down at beat %f", rested);
+        CHECK (heard.moved() == 0 && q.heldCount() == 0, "at rest after Play Once");
+    }
+
+    // the same controller messages however Logic cuts its blocks
+    std::vector<std::tuple<double, int, int>> runs[2];
+    for (int k = 0; k < 2; ++k)
+    {
+        Player q; Settings o; o.tempoSource = kFollowLogic; o.swell = kSwellCc2; o.variation = 80;
+        double at0 = 0.0;
+        for (auto& e : playFor (q, o, at0, 70.0, nullptr, k == 0 ? 64 : 3000))
+            if (e.controller >= 0 && e.beat < 68.0) runs[k].push_back ({ e.beat, e.channel, e.velocity });
+    }
+    CHECK (runs[0].size() > 200 && runs[0] == runs[1], "%d and %d messages", (int) runs[0].size(), (int) runs[1].size());
+}
 
 static void testData()
 {
@@ -147,7 +319,7 @@ static void testTransport()
 }
 
 // Every control moved at random, Logic stopping, jumping and cycling, odd block sizes: nothing may stay on.
-static void fuzz (unsigned start, int blocks)
+static void fuzz (unsigned start, int blocks, bool extras)
 {
     std::mt19937 rng (start);
     auto r = [&] (int lo, int hi) { return (int) (rng() % (unsigned) (hi - lo + 1)) + lo; };
@@ -170,8 +342,25 @@ static void fuzz (unsigned start, int blocks)
         if (r (0, 199) == 0) h.bpm = r (20, 300);
         if (r (0, 199) == 0) { h.looping = r (0, 1) != 0; h.loopStart = 4.0 * r (0, 8); h.loopEnd = h.loopStart + r (1, 32); h.ppq = h.loopStart; }
         if (r (0, 299) == 0) h.havePpq = ! h.havePpq;
+        if (extras)
+        {
+            if (r (0, 59) == 0) s.once = r (0, 1) != 0;
+            if (r (0, 59) == 0) s.startBar = r (1, 36);
+            if (r (0, 39) == 0) s.bowLength = r (25, 200);
+            if (r (0, 29) == 0) s.swell = r (0, 3);
+            if (r (0, 39) == 0) s.swellDepth = r (0, 100);
+        }
         const int n = r (0, 9) == 0 ? r (0, 2) : r (16, 8192);
         in.take (block (p, h, s, n, sr), n);
+        int movedPerChannel[6] = {};
+        for (auto& c : in.cc) if (c.second != restOf (c.first.second)) ++movedPerChannel[c.first.first];
+        for (int ch = 1; ch <= 5; ++ch) CHECK (movedPerChannel[ch] <= 1, "two controllers moved on channel %d", ch);
+        if (n > 0 && (! h.playing || s.swell == 0 || s.muted)) CHECK (in.moved() == 0, "%d controllers left moved", in.moved());
+        for (int ch = 1; n > 0 && ch <= 5; ++ch)
+            if (! (ch == 5 ? s.singer : s.part[ch - 1]))
+            {
+                for (auto& c : in.cc) if (c.first.first == ch) CHECK (c.second == restOf (c.first.second), "unlit part %d left moved", ch);
+            }
         CHECK (p.heldCount() == (int) in.on.size(), "player holds %d, instrument %d", p.heldCount(), (int) in.on.size());
         CHECK (p.heldCount() <= 16, "too many notes held: %d", p.heldCount());
         if (h.playing)
@@ -183,14 +372,20 @@ static void fuzz (unsigned start, int blocks)
     HostBlock stopped;
     in.take (block (p, stopped, s), 512);
     CHECK (in.on.empty(), "%d notes left on after Stop", (int) in.on.size());
+    CHECK (in.moved() == 0, "%d controllers left moved after Stop", in.moved());
 }
 
 int main()
 {
     testData();
     testTransport();
-    for (unsigned k = 0; k < 8; ++k) fuzz (100 + k, 40000);
-    std::printf ("stuck-note fuzz: 320000 blocks\n");
+    testFromBar();
+    testOnce();
+    testBowLength();
+    testSwell();
+    for (unsigned k = 0; k < 8; ++k) fuzz (100 + k, 40000, false);
+    for (unsigned k = 0; k < 8; ++k) fuzz (900 + k, 40000, true);
+    std::printf ("stuck-note fuzz: 640000 blocks\n");
     std::printf ("engine tests: %lld checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

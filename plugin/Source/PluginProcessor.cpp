@@ -56,11 +56,14 @@ void BaroqueAudioProcessor::process (juce::MidiBuffer& midi, int numSamples, boo
     events.clear();
 
     if (pendingAllOff.exchange (false))
+    {
         player.allOff (0, events);
+        player.resendSwell();       // the instrument may have been reset too
+    }
     for (const auto meta : midi)
     {
         const auto m = meta.getMessage();
-        if (m.isAllNotesOff() || m.isAllSoundOff()) { player.allOff (0, events); break; }
+        if (m.isAllNotesOff() || m.isAllSoundOff()) { player.allOff (0, events); player.resendSwell(); break; }
     }
 
     auto s = BqParams::read (apvts);
@@ -73,8 +76,9 @@ void BaroqueAudioProcessor::process (juce::MidiBuffer& midi, int numSamples, boo
     out.clear();
     for (const auto& e : events)
     {
-        const auto m = e.on ? juce::MidiMessage::noteOn (e.channel, e.note, (juce::uint8) e.velocity)
-                            : juce::MidiMessage::noteOff (e.channel, e.note);
+        const auto m = e.controller >= 0 ? juce::MidiMessage::controllerEvent (e.channel, e.controller, e.velocity)
+                     : e.on              ? juce::MidiMessage::noteOn (e.channel, e.note, (juce::uint8) e.velocity)
+                                         : juce::MidiMessage::noteOff (e.channel, e.note);
         out.addEvent (m, juce::jlimit (0, last, e.offset));
     }
     for (const auto meta : midi)

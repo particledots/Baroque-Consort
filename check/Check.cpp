@@ -7,6 +7,7 @@
 //   3. It is a MIDI effect: no audio buses, MIDI in and out, no latency, no tail.
 //   4. It plays on first load; what it sends is what the engine makes; other MIDI passes through unchanged; Stop, reset,
 //      bypass and All Notes Off end every note.
+//      Swell: nothing is sent while it is off; what it moves goes back to rest.
 //   5. Automation: moving every control through its values, stopped or playing, leaves no stray or stuck note.
 //   6. New Seed: the Seed control takes the new value and the button lets go.
 //   7. Stuck-note fuzz through the real plugin.
@@ -42,7 +43,7 @@ static int checks = 0, failures = 0;
         }                                                                  \
     } while (0)
 
-static const char* const kVersions[] = { "0.1.0" };   // every version that shipped a golden list and state
+static const char* const kVersions[] = { "0.1.0", "0.2.0" };   // every version that shipped a golden list and state
 
 static std::vector<juce::RangedAudioParameter*> allParams (BaroqueAudioProcessor& proc)
 {
@@ -119,7 +120,9 @@ static void prepare (BaroqueAudioProcessor& proc)
 struct Instrument
 {
     std::map<int, int> on;
-    long ons = 0, offs = 0, errors = 0, strayOffs = 0;
+    std::map<std::pair<int, int>, int> cc;     // the Swell's controllers: channel and number -> where it was left
+    long ons = 0, offs = 0, errors = 0, strayOffs = 0, controls = 0;
+    int moved() const { int n = 0; for (const auto& c : cc) n += c.second != (c.first.second == 1 ? 0 : 127) ? 1 : 0; return n; }
     void take (const std::vector<Out>& v, int numSamples)
     {
         int last = 0;
@@ -130,6 +133,8 @@ struct Instrument
             const int key = o.m.getChannel() * 128 + o.m.getNoteNumber();
             if (o.m.isNoteOn())       { if (on.count (key)) ++errors; on[key] = 1; ++ons; }
             else if (o.m.isNoteOff()) { if (! on.count (key)) ++strayOffs; on.erase (key); ++offs; }
+            else if (o.m.isController() && o.m.getControllerNumber() < 120)
+            { cc[{ o.m.getChannel(), o.m.getControllerNumber() }] = o.m.getControllerValue(); ++controls; }
         }
     }
 };
@@ -334,8 +339,10 @@ static void testMidi()
 // The plugin sends exactly what the engine makes, in both tempo settings and round a cycle.
 static void testAgainstEngine()
 {
-    for (int tempo = 0; tempo < 2; ++tempo)
+    for (int run_ = 0; run_ < 4; ++run_)
     {
+        const int tempo = run_ % 2;
+        const bool extras = run_ >= 2;
         FakePlayHead ph;
         BaroqueAudioProcessor proc;
         proc.setPlayHead (&ph);
@@ -344,10 +351,19 @@ static void testAgainstEngine()
         set (proc, BqParams::variation, 60);
         set (proc, BqParams::root, 53);
         set (proc, BqParams::bpm, 173);
+        if (extras)
+        {
+            set (proc, BqParams::ending, tempo);          // Play Once with Follow Logic, Repeat with Own BPM
+            set (proc, BqParams::startBar, 30);
+            set (proc, BqParams::bowLength, 170);
+            set (proc, BqParams::swell, 1 + tempo);
+            set (proc, BqParams::swellDepth, 80);
+        }
         ph.playing = true; ph.ppq = -2.0; ph.bpm = 97.0; ph.looping = true; ph.loopStart = 0.0; ph.loopEnd = 48.0;
         baroque::Player player;
         baroque::Settings s;
         s.tempoSource = tempo; s.variation = 60; s.rootPitch = 53; s.bpm = 173;
+        if (extras) { s.once = tempo == 1; s.startBar = 30; s.bowLength = 170; s.swell = 1 + tempo; s.swellDepth = 80; }
         std::mt19937 rng (9);
         int different = 0, total = 0;
         for (int i = 0; i < 4000; ++i)
@@ -362,12 +378,20 @@ static void testAgainstEngine()
             if (got.size() != want.size()) ++different;
             else
                 for (size_t k = 0; k < got.size(); ++k)
-                    if (got[k].pos != want[k].offset || got[k].m.isNoteOn() != want[k].on || got[k].m.getChannel() != want[k].channel
-                        || got[k].m.getNoteNumber() != want[k].note || (want[k].on && got[k].m.getVelocity() != want[k].velocity))
-                        ++different;
+                {
+                    const auto& g = got[k].m;
+                    const auto& w = want[k];
+                    bool same = got[k].pos == w.offset && g.getChannel() == w.channel;
+                    if (w.controller >= 0)
+                        same = same && g.isController() && g.getControllerNumber() == w.controller && g.getControllerValue() == w.velocity;
+                    else
+                        same = same && g.isNoteOn() == w.on && g.isNoteOff() != w.on && g.getNoteNumber() == w.note
+                               && (! w.on || g.getVelocity() == w.velocity);
+                    if (! same) ++different;
+                }
             ph.advance (n);
         }
-        CHECK (different == 0 && total > 1000, "tempo setting %d: %d differences in %d events", tempo, different, total);
+        CHECK (different == 0 && total > 500, "tempo setting %d, extras %d: %d differences in %d events", tempo, extras, different, total);
         proc.setPlayHead (nullptr);
     }
 }
@@ -403,6 +427,7 @@ static void testAutomation()
         ph.playing = false;
         in.take (run (proc, {}, 256), 256);
         CHECK (in.on.empty() && in.errors == 0 && in.strayOffs == 0, "playing %d: %d left, %ld errors, %ld stray", playing, (int) in.on.size(), in.errors, in.strayOffs);
+        CHECK (in.moved() == 0, "playing %d: %d controllers left moved", playing, in.moved());
         proc.setPlayHead (nullptr);
     }
 }
@@ -455,8 +480,55 @@ static void testFuzz()
     ph.playing = false;
     in.take (run (proc, {}, 512), 512);
     CHECK (in.on.empty(), "%d notes left sounding", (int) in.on.size());
+    CHECK (in.moved() == 0 && in.controls > 1000, "%d controllers left moved (%ld sent)", in.moved(), in.controls);
     CHECK (in.errors == 0 && in.strayOffs == 0 && in.ons == in.offs, "%ld errors, %ld stray offs, %ld on, %ld off", in.errors, in.strayOffs, in.ons, in.offs);
-    std::printf ("stuck-note fuzz through the plugin: %d blocks, %ld note-ons, %ld note-offs\n", blocks, in.ons, in.offs);
+    std::printf ("stuck-note fuzz through the plugin: %d blocks, %ld note-ons, %ld note-offs, %ld controller messages\n",
+                 blocks, in.ons, in.offs, in.controls);
+    proc.setPlayHead (nullptr);
+}
+
+// Swell through the real plugin.
+static void testSwell()
+{
+    FakePlayHead ph;
+    BaroqueAudioProcessor proc;
+    proc.setPlayHead (&ph);
+    prepare (proc);
+    Instrument in;
+    auto step = [&] (juce::MidiBuffer midi = {}, bool bypassed = false)
+    {
+        const auto v = run (proc, midi, 4096, bypassed);
+        in.take (v, 4096);
+        ph.advance (4096);
+        return v;
+    };
+    ph.playing = true;
+    for (int i = 0; i < 400; ++i) step();
+    CHECK (in.controls == 0, "a new plugin sends no controller: %ld", in.controls);
+
+    set (proc, BqParams::swell, 1);
+    step();
+    CHECK (in.cc.size() >= 4, "CC 11 on each sounding part: %d", (int) in.cc.size());
+    for (const auto& c : in.cc) CHECK (c.first.second == 11 && c.second >= 64, "CC %d value %d", c.first.second, c.second);
+
+    // All Notes Off (or a reset): the level is sent again, the instrument may have forgotten it
+    juce::MidiBuffer panic;
+    panic.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+    const long before = in.controls;
+    step (panic);
+    CHECK (in.controls >= before + 4, "sent again after All Notes Off");
+
+    for (int how = 0; how < 3; ++how)
+        for (int kind = 1; kind <= 3; ++kind)
+        {
+            ph.playing = true;
+            set (proc, BqParams::swell, kind);
+            for (int i = 0; i < 7; ++i) step();
+            if (how == 0) { ph.playing = false; step(); }
+            if (how == 1) step ({}, true);
+            if (how == 2) { set (proc, BqParams::swell, 0); step(); }
+            CHECK (in.moved() == 0, "way %d, controller %d: %d left moved", how, kind, in.moved());
+        }
     proc.setPlayHead (nullptr);
 }
 
@@ -546,8 +618,21 @@ static void testPanel()
             set (proc, id, 100);
         set (proc, BqParams::bowLength, 200);
         set (proc, BqParams::startBar, 36);
+        set (proc, BqParams::ending, 1);     // "36 bars, played once"
+        set (proc, BqParams::swell, 1);      // the longest menu entry, Depth lit
         panel.refresh();
         CHECK (checkLayout (panel, "widest") == 0, "layout with the widest values");
+        for (auto* child : panel.getChildren())
+        {
+            const auto n = child->getName();
+            if (n == BqParams::ending || n == BqParams::startBar || n == BqParams::bowLength || n == BqParams::swell || n == BqParams::swellDepth)
+                CHECK (child->isEnabled() && child->getAlpha() > 0.99f, "%s is live", n.toRawUTF8());
+        }
+        set (proc, BqParams::swell, 0);
+        panel.refresh();
+        for (auto* child : panel.getChildren())
+            if (child->getName() == BqParams::swellDepth)
+                CHECK (child->getAlpha() < 0.99f, "Depth is dimmed while Swell is off");
         int lit = 0;
         for (auto* c : panel.getChildren())
             if (auto* s = dynamic_cast<BqSegments*> (c))
@@ -657,6 +742,9 @@ static void writeSnapshots (const juce::File& dir)
     shoot ("panel-3-variation-follow-D.png", [&] (BaroqueAudioProcessor& p, FakePlayHead& ph) {
         set (p, BqParams::variation, 40); set (p, BqParams::root, 50); set (p, BqParams::tempoSource, 1);
         set (p, BqParams::partTenor, 0); set (p, BqParams::singer, 1); playTo (p, ph, 2.0); });
+    shoot ("panel-4-once-from-9-swell.png", [&] (BaroqueAudioProcessor& p, FakePlayHead& ph) {
+        set (p, BqParams::ending, 1); set (p, BqParams::startBar, 9); set (p, BqParams::bowLength, 150);
+        set (p, BqParams::swell, 1); set (p, BqParams::swellDepth, 75); playTo (p, ph, 3.0); }, 3);
 }
 
 int main (int argc, char** argv)
@@ -678,6 +766,7 @@ int main (int argc, char** argv)
     testAutomation();
     testNewSeed();
     testFuzz();
+    testSwell();
     testPanel();
     std::printf ("plugin checks: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

@@ -42,7 +42,7 @@ const std::vector<BaroquePanel::Frame>& BaroquePanel::frames()
         { 326.5f, 52.5f, 208, 152, "TEMPO", false },
         { 546.5f, 52.5f, 199, 152, "KEY & SEED", false },
         { 14.5f, 218.5f, 731, 126, "COLD SONG", false },
-        { 14.5f, 358.5f, 731, 44,  "PLAYING  \xc2\xb7  MILESTONE 2", true },
+        { 14.5f, 358.5f, 731, 44,  "PLAYING", false },
         { 14.5f, 416.5f, 252, 146, "GROUND  \xc2\xb7  MILESTONE 3", true },
         { 278.5f, 416.5f, 252, 146, "TIME & RHYTHM  \xc2\xb7  MILESTONE 3", true },
         { 542.5f, 416.5f, 203, 146, "LOCK  \xc2\xb7  MILESTONE 3", true },
@@ -65,7 +65,8 @@ std::vector<BaroquePanel::Text> BaroquePanel::fixedTexts()
     t.push_back ({ "short line = the singer has notes in that bar", 728, 328, 11, 0.0f, 1, muted() });
 
     auto later = [&] (const char* s, float x, float y) { t.push_back ({ s, x, y, 11, 1.2f, -1, goldText(), dimAlpha }); };
-    later ("ENDING", 28, 384);  later ("FROM BAR", 224, 384);  later ("BOW LENGTH", 344, 384);  later ("SWELL", 488, 384);
+    auto now = [&] (const char* s, float x, float y) { t.push_back ({ s, x, y, 11, 1.2f, -1, goldText() }); };
+    now ("ENDING", 28, 384);  now ("FROM BAR", 224, 384);  now ("BOW LENGTH", 344, 384);  now ("SWELL", 488, 384);
     later ("SOURCE", 28, 446);  later ("POOL", 28, 474);  later ("CHANGE", 28, 502);  later ("FORM", 28, 530);
     later ("FEEL", 292, 446);   later ("STYLE", 292, 474);  later ("PHRASE", 292, 502);
     return t;
@@ -82,7 +83,7 @@ std::vector<BaroquePanel::Text> BaroquePanel::liveTexts() const
     const bool noSeed = value (variation) == 0;
 
     t.push_back ({ utf ("Purcell, \xe2\x80\x9cWhat Power Art Thou\xe2\x80\x9d"), 164, 124, 13, 0.0f, 0, text() });
-    t.push_back ({ "36 bars, then it repeats", 164, 144, 11, 0.0f, 0, muted() });
+    t.push_back ({ value (ending) == 1 ? "36 bars, played once" : "36 bars, then it repeats", 164, 144, 11, 0.0f, 0, muted() });
     if (value (mode) == kColdSongMode)
         t.push_back ({ "The other five modes arrive in milestone 3", 164, 182, 11, 0.0f, 0, faint() });
     else
@@ -191,19 +192,18 @@ BaroquePanel::BaroquePanel (BaroqueAudioProcessor& p) : proc (p), apvts (p.getVa
         }
     }
 
-    // Milestone 2
-    segs (ending, { "REPEAT", "ONCE" }, { 80, 369, 130, 22 }, Kind::Pill, true);
+    // Playing
+    segs (ending, { "REPEAT", "ONCE" }, { 80, 369, 130, 22 }, Kind::Pill);
     auto box = [this] (std::unique_ptr<BqNumberBox>& b, const char* id, juce::Rectangle<int> r)
     {
         b = std::make_unique<BqNumberBox> (apvts, id);
         b->setBounds (r);
         b->setName (id);
-        markLater (*b);
         addAndMakeVisible (*b);
     };
     box (startBarBox, startBar,   { 291, 369, 40, 22 });
     box (bowBox,      bowLength,  { 428, 369, 50, 22 });
-    combo (swellBox, swell, { 532, 369, 144, 22 }, true);
+    combo (swellBox, swell, { 532, 369, 144, 22 }, false);
     box (depthBox,    swellDepth, { 682, 369, 54, 22 });
 
     // Milestone 3
@@ -228,7 +228,7 @@ BaroquePanel::BaroquePanel (BaroqueAudioProcessor& p) : proc (p), apvts (p.getVa
     const char* lineIds[6] = { suspensions, chromatic, ornaments, passing, picardy, hemiola };
     for (int i = 0; i < 6; ++i) knob (lineIds[i], 76 + 122 * i, (int) kLinesY, true);
 
-    for (auto* c : std::initializer_list<juce::Component*> { seedBox.get(), &newSeedButton })
+    for (auto* c : std::initializer_list<juce::Component*> { seedBox.get(), &newSeedButton, depthBox.get() })
         c->setBufferedToImage (true);                                   // dimmed at times
     for (auto& k : knobs)
         if (k->getName() == bpm) k->setBufferedToImage (true);
@@ -300,6 +300,7 @@ void BaroquePanel::updateControls()
     seedBox->setAlpha (noSeed ? dimAlpha : 1.0f);
     newSeedButton.setAlpha (noSeed ? dimAlpha : 1.0f);
     newSeedButton.setLit (value (BqParams::newSeed) != 0);
+    depthBox->setAlpha (value (BqParams::swell) == 0 ? dimAlpha : 1.0f);
     const bool follow = value (BqParams::tempoSource) == baroque::kFollowLogic;
     for (auto& k : knobs)
         if (k->getName() == BqParams::bpm) k->setAlpha (follow ? dimAlpha : 1.0f);
@@ -309,7 +310,7 @@ juce::String BaroquePanel::stateString() const
 {
     juce::String s;
     for (const auto& t : liveTexts()) s << t.text << "|" << t.alpha << "|";
-    s << proc.currentBar() << "|" << value (BqParams::newSeed) << "|" << value (BqParams::tempoSource);
+    s << proc.currentBar() << "|" << value (BqParams::newSeed) << "|" << value (BqParams::tempoSource) << "|" << value (BqParams::swell);
     return s;
 }
 

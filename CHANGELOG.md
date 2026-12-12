@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 — milestone 2: the Playing row
+
+- **Swell:** each chord's rise and fall in loudness sent as CC 11, CC 1 or CC 2, with a Depth.
+- **Ending:** Repeat or Play Once.
+- **From Bar:** start at any bar from 1 to 36.
+- **Bow Length:** 25 to 200 %.
+- At their defaults the plugin plays exactly what 0.1.0 plays; 0.1.0 projects open unchanged; the control list is the
+  same.
+- INSTALL.txt: how to allow a blocked installer on macOS Sequoia and Tahoe (Privacy & Security, Open Anyway).
+
 ## 0.1.0 — milestone 1: Cold Song
 
 - First version: Purcell's Cold Song for bass, alto, top, tenor and singer on MIDI channels 1 to 5, from the Scripter
