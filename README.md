@@ -8,8 +8,8 @@ five other harmonic modes are a later milestone.
 The notes are G. A. Macfarren's voice-and-piano arrangement (Mutopia Project, public domain), shared into four string
 parts plus the singer. In Logic the plugin is **Baroque Consort**, manufacturer particledots, in a MIDI FX slot.
 
-Status: **0.2.0 (milestone 2) built, waiting for Bryn's test in Logic.** 0.1.0 (milestone 1) is finished: tested in
-Logic on both Macs on 2026-12-12, and it works.
+Status: **0.2.0 (milestone 2) finished: tested in Logic on the Intel Mac on 2026-12-12, and it works.** 0.1.0
+(milestone 1) was tested on both Macs the same day.
 
 ## What it does
 
@@ -100,12 +100,23 @@ Seed cannot be automated, as in the script.
 ## Milestones
 
 1. **This one.** All of Cold Song, the whole window, all controls reserved.
-2. The Playing row: Swell, play once or repeat, start at bar 1 to 36, bow length. **Built, to be tested.**
+2. The Playing row: Swell, play once or repeat, start at bar 1 to 36, bow length. **Finished.**
 3. The five other harmonic modes, matching the script.
 
 ## Later
 
 - Factory presets.
+
+## Tested in Logic (0.2.0, 2026-12-12)
+
+Bryn ran the test list on the Intel Mac (macOS 12.7.8, Logic Pro 10.7.8), using the build of commit `ef99ab5`.
+Everything worked as described:
+
+1. A project saved with 0.1.0 opens and sounds as before, with the Playing row lit.
+2. Play Once from bar 33 plays to the end and goes quiet while Logic runs on.
+3. Repeat from bar 9 starts at bar 9, the singer coming in on the second beat.
+4. Bow Length 200 % and 25 % make the notes longer and shorter.
+5. Swell on CC 11 makes held chords grow, and switching it off leaves the sound at its normal level.
 
 ## Tested in Logic (0.1.0, 2026-12-12)
 

@@ -9,6 +9,7 @@
 - At their defaults the plugin plays exactly what 0.1.0 plays; 0.1.0 projects open unchanged; the control list is the
   same.
 - INSTALL.txt: how to allow a blocked installer on macOS Sequoia and Tahoe (Privacy & Security, Open Anyway).
+- Logic test result (2026-12-12): works as described on the Intel Mac (Logic Pro 10.7.8). Details in the README.
 
 ## 0.1.0 — milestone 1: Cold Song
 
