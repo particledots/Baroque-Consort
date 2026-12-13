@@ -114,7 +114,14 @@ function engineInput (steps)
     lines.push ('E');
     return lines;
 }
+// A batch at a time, so the whole run fits in the memory Node allows itself on the Mac build machines.
 function engineRun (scenarios)
+{
+    const all = [];
+    for (let i = 0; i < scenarios.length; i += 100) all.push (...engineBatch (scenarios.slice (i, i + 100)));
+    return all;
+}
+function engineBatch (scenarios)
 {
     const input = [];
     for (const sc of scenarios) input.push (...engineInput (sc.steps));

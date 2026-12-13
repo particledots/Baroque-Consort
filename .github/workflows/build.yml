@@ -109,7 +109,7 @@ jobs:
           code=$?
           if [ $code -ne 0 ]; then
             echo "::error::MAC-ENGINE-TEST: failed (exit code $code)"
-            grep -E "error|FAIL|engine tests:|comparison:" mac-test.log | head -15 | while IFS= read -r line; do echo "::error::MAC-ENGINE-TEST: $line"; done
+            grep -E "error|Error|FAIL|heap|engine failed|engine tests:|comparison:" mac-test.log | head -15 | while IFS= read -r line; do echo "::error::MAC-ENGINE-TEST: $line"; done
             exit 1
           fi
           grep -h "script comparison:" mac-test.log | while IFS= read -r line; do echo "::notice::MAC-ENGINE-TEST (Apple silicon): $line"; done
@@ -121,7 +121,7 @@ jobs:
             code=$?
             if [ $code -ne 0 ]; then
               echo "::error::MAC-ENGINE-TEST (Intel): failed (exit code $code)"
-              grep -E "FAIL|engine tests:|comparison:" intel-test.log | head -15 | while IFS= read -r line; do echo "::error::MAC-ENGINE-TEST (Intel): $line"; done
+              grep -E "Error|FAIL|heap|engine failed|engine tests:|comparison:" intel-test.log | head -15 | while IFS= read -r line; do echo "::error::MAC-ENGINE-TEST (Intel): $line"; done
               exit 1
             fi
             grep -h "script comparison:" intel-test.log | while IFS= read -r line; do echo "::notice::MAC-ENGINE-TEST (Intel): $line"; done
