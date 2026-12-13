@@ -9,6 +9,13 @@
 // playhead moves are ignored. Follow Logic: the piece position is Logic's song position.
 // Before bar 1 (a count-in) nothing sounds (approved fix b).
 //
+// The five generated modes (milestone 3) are composed by Composer (Consort.h) and played from the same clock. Their
+// notes sit anywhere, not only on sixteenths, so the player also keeps the position it has played up to; every note is
+// played exactly once however Logic cuts time into blocks. Channels 1 to 3: bass, inner, upper.
+//   From Bar:   how far into the music Play comes in (the bars before are composed and not heard). Taken at Play.
+//   Ending:     Play Once stops after a round of four phrases.
+//   Swell:      each chord grows from soft to full.
+//
 // Milestone 2. All four leave the notes exactly as they were when at their defaults.
 //   From Bar:   which bar of the piece the position above starts in. Timing is not moved, only what is played there.
 //               Own BPM takes it at Play; Follow Logic takes it at once (Logic's bar 1 plays that bar).
@@ -21,7 +28,9 @@
 #pragma once
 
 #include <baroque/ColdSong.h>
+#include <baroque/Consort.h>
 
+#include <memory>
 #include <vector>
 
 namespace baroque
@@ -56,6 +65,8 @@ namespace baroque
         int bowLength = 100;               // percent, 25 to 200
         int swell = kSwellOff;
         int swellDepth = 100;              // 0 to 100
+        int mode = kColdSongMode;          // Harmonic Mode: 0 to 4 generated, 5 Cold Song
+        ComposeSettings compose;           // the generated modes' controls (its root and mode are not used)
     };
 
     struct Event
@@ -90,7 +101,12 @@ namespace baroque
         bool takeNewSeed (int& seed);
 
         int heldCount() const { return (int) held.size(); }
-        int bar() const { return shownBar; }             // 1 to 36 of the piece, or 0 when nothing is playing
+        int bar() const { return shownBar; }             // Cold Song: 1 to 36 of the piece; else the bar of the phrase; 0: none
+        // What the panel shows of a generated phrase (only while bar() is not 0 and Cold Song is not playing).
+        int phraseBars() const { return shownBars; }
+        int section() const { return shownSection; }     // 0 A, 1 A', 2 B, 3 A, -1 none
+        int ground() const { return shownGround; }       // 0 to 7, -1 wandering
+        bool locked() const { return shownHeld; }        // a lock is on
 
     private:
         struct Held { int channel, note; double off; };
@@ -108,6 +124,28 @@ namespace baroque
         bool reseedLatched = false;
         int reseedFrom = -1, reseedTo = -1;  // until the Seed control shows the new value
         bool reseedReady = false;
+
+        // ---- the generated modes ----
+        std::unique_ptr<Composer> composer;  // made once; large
+        bool coldNow = true;                 // the mode of the block being played
+        double cursor = 0.0;                 // notes before this position have been played
+        int genStartBar = 1;
+        bool skipPending = false;            // From Bar: compose what lies before, at Play
+        int composedCount = 0, onceLimit = 0;
+        bool genEnded = false;
+        double genEnd = 0.0;
+        bool reseedNow = false;
+        int shownBars = 4, shownSection = -1, shownGround = 0;
+        bool shownHeld = false;
+
+        bool litPart (int voice, const Settings&) const;
+        void resetGenerated (int fromBar);
+        void composeSettings (const Settings&, ComposeSettings&) const;
+        void noteOn (double beat, int offset, int channel, int pitch, int velocity, double dur, double limit,
+                     const Settings&, std::vector<Event>& out);
+        void generatedSegment (double from, double to, double beatsPerSample, int base, int numSamples, double limit,
+                               const Settings&, int seed, std::vector<Event>& out);
+        int generatedSwell (double beat, const Settings&) const;
 
         static constexpr long long kNoEnd = 1LL << 60;
         int startEighth = 0;                 // From Bar, as eighths of the piece

@@ -20,7 +20,27 @@ namespace
     }
 }
 
-Player::Player() { held.reserve (512); }
+Player::Player() : composer (std::make_unique<Composer>()) { held.reserve (512); }
+
+bool Player::litPart (int v, const Settings& s) const
+{
+    if (coldNow) return v == kSinger ? s.singer : s.part[v];
+    return v < kLines && s.part[v];
+}
+
+void Player::resetGenerated (int fromBar)
+{
+    genStartBar = fromBar;
+    composedCount = onceLimit = 0;
+    genEnded = false;
+}
+
+void Player::composeSettings (const Settings& s, ComposeSettings& c) const
+{
+    c = s.compose;
+    c.root = s.rootPitch;
+    c.mode = std::max (0, std::min (kColdSongMode - 1, s.mode));
+}
 
 void Player::release (std::size_t i, int offset, double beat, std::vector<Event>& out)
 {
@@ -68,6 +88,7 @@ void Player::restAllSwells (int offset, std::vector<Event>& out)
 
 double Player::endBeat() const
 {
+    if (! coldNow) return genEnded ? genEnd : kNoLimit;
     return endEighth == kNoEnd ? kNoLimit : (double) (endEighth - startEighth) * 0.5;
 }
 
@@ -111,13 +132,18 @@ void Player::swellUpTo (double limit, bool including, double from, double bps, i
             continue;
         }
 
-        const double eighths = beat * 2.0 + (double) startEighth;
-        const double whole = std::floor (eighths);
-        const int value = cc < 0 ? 0 : swellValue ((int) ((long long) whole % kEighths), eighths - whole, seed, s.variation, s.swellDepth);
+        int value = 0;
+        if (cc >= 0 && coldNow)
+        {
+            const double eighths = beat * 2.0 + (double) startEighth;
+            const double whole = std::floor (eighths);
+            value = swellValue ((int) ((long long) whole % kEighths), eighths - whole, seed, s.variation, s.swellDepth);
+        }
+        else if (cc >= 0)
+            value = generatedSwell (beat, s);
         for (int v = 0; v < kVoices; ++v)
         {
-            const bool lit = v == kSinger ? s.singer : s.part[v];
-            const int want = lit ? cc : -1;
+            const int want = litPart (v, s) ? cc : -1;
             if (want >= 0 && (sentCc[v] != want || sentValue[v] != value))
             {
                 out.push_back ({ offset, false, v + 1, 0, value, beat, want });
@@ -133,6 +159,120 @@ void Player::startAt (double position)
 {
     nextSlot = std::max (0LL, (long long) std::ceil ((position - kLateTolerance) * 4.0));
     nextTick = std::max (0LL, (long long) std::ceil ((position - kLateTolerance) * kTicksPerBeat));
+    cursor = std::max (0.0, position - kLateTolerance);
+}
+
+// Sends a note and remembers when to end it.
+void Player::noteOn (double beat, int offset, int channel, int pitch, int velocity, double dur, double limit,
+                     const Settings& s, std::vector<Event>& out)
+{
+    for (std::size_t h = 0; h < held.size(); ++h)        // the same note still sounding: end it first
+        if (held[h].channel == channel && held[h].note == pitch) { release (h, offset, beat, out); break; }
+    double off = beat + dur * (s.bowLength / 100.0);
+    if (beat < limit) off = std::min (off, limit);
+    out.push_back ({ offset, true, channel, pitch, velocity, beat });
+    held.push_back ({ channel, pitch, off });
+}
+
+// The Swell of a generated phrase: each chord grows from soft to full, arriving a little before the next one.
+int Player::generatedSwell (double beat, const Settings& s) const
+{
+    const int beats = composer->phraseBeats();
+    const double rel = std::max (0.0, beat + (genStartBar - 1) * composer->barLength() - (double) (composer->index() * beats));
+    double starts[Composer::kMaxSlots];
+    const int n = composer->chordStarts (starts);
+    double from = 0.0, to = beats;
+    for (int i = 0; i < n; ++i)
+    {
+        if (starts[i] <= rel + 1.0e-9) from = starts[i];
+        else { to = starts[i]; break; }
+    }
+    const double len = std::max (0.25, to - from);
+    const double frac = std::min (1.0, std::max (0.0, rel - from) / std::max (len - 0.5, len * 0.5));
+    return (int) std::floor (127.0 - (s.swellDepth / 100.0) * 63.0 * (1.0 - frac) + 0.5);
+}
+
+void Player::generatedSegment (double from, double to, double bps, int base, int numSamples, double limit,
+                               const Settings& s, int seed, std::vector<Event>& out)
+{
+    ComposeSettings c;
+    composeSettings (s, c);
+    const int barLen = beatsPerBar (c.timeFeel);
+    const int beats = barsPerPhrase (c.phraseLength) * barLen;
+    const double offBeats = (double) ((genStartBar - 1) * barLen);
+
+    if (composer->prepare (c, seed, reseedNow)) composedCount = onceLimit = 0;
+    reseedNow = false;
+    if (! s.once) { onceLimit = 0; genEnded = false; }
+
+    const double start = std::max (0.0, from);
+    if (skipPending && to > 1.0e-9)
+    {   // From Bar: what lies before is composed (the music depends on it) and not heard
+        skipPending = false;
+        const long long first = (long long) std::floor ((start + 1.0e-6) / beats);
+        const long long target = (long long) std::floor ((start + offBeats + 1.0e-6) / beats);
+        for (long long k = first; k < target; ++k)
+            if (composer->compose (c, k)) ++composedCount;
+    }
+
+    double pos = cursor;
+    while (! genEnded && pos < to - 1.0e-9)
+    {
+        const long long k = (long long) std::floor ((std::max (pos, start) + offBeats + 1.0e-6) / beats);
+        const double phraseStart = (double) (k * beats) - offBeats;
+        const double pieceEnd = std::max (pos + 1.0e-6, std::min (to, phraseStart + beats));
+        if (! composer->has (k) && s.once && onceLimit > 0 && composedCount >= onceLimit)
+        {
+            genEnded = true;
+            genEnd = std::max (0.0, phraseStart);
+            break;
+        }
+        if (composer->compose (c, k)) ++composedCount;
+        if (s.once && onceLimit == 0) onceLimit = ((std::max (1, composedCount) + 3) / 4) * 4;
+
+        if (shownBar == 0)
+        {
+            const double rel = std::max (pos, start) + offBeats - (double) (k * beats);
+            shownBar = 1 + std::max (0, std::min (beats / barLen - 1, (int) std::floor ((rel + 1.0e-6) / barLen)));
+            shownBars = beats / barLen;
+            shownSection = composer->section();
+            shownGround = composer->groundIndex();
+            shownHeld = composer->anyLock();
+        }
+
+        // this stretch's notes, earliest first; at one moment bass, then inner, then upper (the script's order)
+        struct Due { double beat; int line, index; };
+        Due due[kLines * Composer::kMaxNotes];
+        int n = 0;
+        for (int v = 0; v < kLines; ++v)
+        {
+            if (s.muted || ! s.part[v]) continue;
+            const auto& line = composer->line (v);
+            for (int i = 0; i < line.n; ++i)
+            {
+                const double beat = phraseStart + line.note[i].start;
+                if (beat >= pos - 1.0e-9 && beat < pieceEnd - 1.0e-9) due[n++] = { beat, v, i };
+            }
+        }
+        std::sort (due, due + n, [] (const Due& a, const Due& b)
+                   { return a.beat != b.beat ? a.beat < b.beat : a.line != b.line ? a.line < b.line : a.index < b.index; });
+        for (int i = 0; i < n; ++i)
+        {
+            const double beat = due[i].beat;
+            const auto& x = composer->line (due[i].line).note[due[i].index];
+            swellUpTo (beat, true, from, bps, base, numSamples, s, seed, out);
+            flush (beat, true, from, bps, base, numSamples, out);
+            noteOn (beat, offsetAt (beat, from, bps, base, numSamples), due[i].line + 1, std::max (0, std::min (127, x.pitch)),
+                    std::max (1, std::min (127, x.velocity)), x.dur, limit, s, out);
+        }
+        swellUpTo (pieceEnd, false, from, bps, base, numSamples, s, seed, out);
+        flush (pieceEnd, false, from, bps, base, numSamples, out);
+        pos = pieceEnd;
+    }
+    swellUpTo (to, false, from, bps, base, numSamples, s, seed, out);
+    flush (to, false, from, bps, base, numSamples, out);
+    cursor = std::max (cursor, to);
+    nextSlot = std::max (nextSlot, (long long) std::ceil (to * 4.0 - 1.0e-9));
 }
 
 // Ends the notes due before (or at) a position, earliest first.
@@ -152,6 +292,8 @@ void Player::flush (double upTo, bool including, double from, double bps, int ba
 void Player::segment (double from, double to, double bps, int base, int numSamples, double limit,
                       const Settings& s, int seed, std::vector<Event>& out)
 {
+    if (! coldNow) { generatedSegment (from, to, bps, base, numSamples, limit, s, seed, out); return; }
+
     static constexpr int order[kVoices] = { 0, 3, 1, 2, 4 };   // the script's order: bass, tenor, alto, top, singer
     Note notes[kMaxNotesPerEighth];
 
@@ -174,19 +316,13 @@ void Player::segment (double from, double to, double bps, int base, int numSampl
             {
                 const Note& n = notes[i];
                 if (n.voice != voice || n.at != at) continue;
-                const int channel = voice + 1;
-                const int pitch = std::max (0, std::min (127, n.pitch));
-                for (std::size_t h = 0; h < held.size(); ++h)        // the same note still sounding: end it first
-                    if (held[h].channel == channel && held[h].note == pitch) { release (h, offset, beat, out); break; }
-                double off = beat + n.dur * (s.bowLength / 100.0);
-                if (beat < limit) off = std::min (off, limit);
-                out.push_back ({ offset, true, channel, pitch, n.velocity, beat });
-                held.push_back ({ channel, pitch, off });
+                noteOn (beat, offset, voice + 1, std::max (0, std::min (127, n.pitch)), n.velocity, n.dur, limit, s, out);
             }
         }
     }
     swellUpTo (to, false, from, bps, base, numSamples, s, seed, out);
     flush (to, false, from, bps, base, numSamples, out);
+    cursor = std::max (cursor, to);
 }
 
 void Player::process (double sampleRate, int numSamples, const HostBlock& host, const Settings& s, std::vector<Event>& out)
@@ -205,13 +341,17 @@ void Player::process (double sampleRate, int numSamples, const HostBlock& host, 
     }
     if (numSamples <= 0) return;
 
+    coldNow = s.mode == kColdSongMode;
+
     // New Seed (only while playing, as in the script)
+    reseedNow = false;
     if (s.newSeed && ! reseedLatched)
     {
         reseedLatched = true;
         reseedFrom = s.seed;
         reseedTo = deriveNextSeed (s.seed);
         reseedReady = true;
+        reseedNow = true;
     }
     if (! s.newSeed) reseedLatched = false;
     if (reseedTo >= 0 && s.seed != reseedFrom) reseedTo = reseedFrom = -1;   // the Seed control has moved on
@@ -224,8 +364,7 @@ void Player::process (double sampleRate, int numSamples, const HostBlock& host, 
     // Swell switched off, moved to another controller, or a part unlit: what was moved goes back at once
     for (int v = 0; v < kVoices; ++v)
     {
-        const bool lit = v == kSinger ? s.singer : s.part[v];
-        if (sentCc[v] != (lit ? controllerFor (s.swell) : -1)) restSwell (v, 0, 0.0, out);
+        if (sentCc[v] != (litPart (v, s) ? controllerFor (s.swell) : -1)) restSwell (v, 0, 0.0, out);
     }
 
     if (! running)
@@ -239,6 +378,10 @@ void Player::process (double sampleRate, int numSamples, const HostBlock& host, 
         nextTick = 0;
         startEighth = (fromBar - 1) * 8;     // Own BPM keeps this until the next Play
         endEighth = kNoEnd;
+        composer->stop();                    // every Play starts fresh (approved fix e)
+        resetGenerated (fromBar);
+        skipPending = true;
+        cursor = 0.0;
     }
     else if (s.tempoSource != source)
     {
@@ -246,6 +389,7 @@ void Player::process (double sampleRate, int numSamples, const HostBlock& host, 
         source = s.tempoSource;
         startEighth = (fromBar - 1) * 8;
         endEighth = kNoEnd;
+        resetGenerated (fromBar);
         if (source == kOwnBpm)
         {   // carry on from where the piece is
             ownStarted = true;
@@ -254,6 +398,15 @@ void Player::process (double sampleRate, int numSamples, const HostBlock& host, 
         }
         haveExpected = false;
     }
+
+    if (coldNow)
+    {   // Cold Song overwrites what the other modes composed: going back starts them at A
+        composer->coldSong();
+        resetGenerated (genStartBar);
+        skipPending = false;
+    }
+    else
+        endEighth = kNoEnd;
 
     if (source == kOwnBpm)
     {
@@ -271,10 +424,11 @@ void Player::process (double sampleRate, int numSamples, const HostBlock& host, 
             ownPos = 0.0;
             nextSlot = 0;
             nextTick = 0;
+            cursor = 0.0;
         }
         const double to = ownPos + (double) (numSamples - base) * bps;
-        updateEnd (s);
-        shownBar = barAt (ownPos);
+        if (coldNow) updateEnd (s);
+        shownBar = coldNow ? barAt (ownPos) : 0;
         segment (ownPos, to, bps, base, numSamples, kNoLimit, s, seed, out);
         ownPos = to;
         return;
@@ -283,7 +437,7 @@ void Player::process (double sampleRate, int numSamples, const HostBlock& host, 
     if (! host.havePpq) { allOff (0, out); restAllSwells (0, out); haveExpected = false; shownBar = 0; return; }
 
     startEighth = (fromBar - 1) * 8;
-    updateEnd (s);
+    if (coldNow) updateEnd (s);
 
     const double from = host.ppq;
     const double to = from + (double) numSamples * hostBps;
@@ -292,7 +446,7 @@ void Player::process (double sampleRate, int numSamples, const HostBlock& host, 
         allOff (0, out);
         startAt (from);
     }
-    shownBar = from < 0.0 ? 0 : barAt (from);
+    shownBar = from < 0.0 || ! coldNow ? 0 : barAt (from);
 
     const bool cycle = host.looping && host.loopEnd > host.loopStart;
     const double limit = cycle ? host.loopEnd - kCycleGap : kNoLimit;

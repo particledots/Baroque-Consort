@@ -3,6 +3,7 @@
 
 add_library(baroque_engine STATIC
     src/ColdSong.cpp
+    src/Consort.cpp
     src/Player.cpp
 )
 

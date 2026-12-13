@@ -3,10 +3,28 @@
 'use strict';
 const fs = require ('fs'), vm = require ('vm'), path = require ('path');
 const SCRIPT = path.join (__dirname, '..', 'purcellian_consort_v8.js');
-const code = new vm.Script (fs.readFileSync (SCRIPT, 'utf8') + '\n;this.__PP = PluginParameters;');
+const SOURCE = fs.readFileSync (SCRIPT, 'utf8');
+const compiled = new Map();
 
-function makeHost (settings = {})
+// The script, with some of its text replaced first (the approved fixes; the file itself is never changed). Each piece
+// to be replaced must be in the script exactly once.
+function compile (patches)
 {
+    const key = JSON.stringify (patches);
+    if (! compiled.has (key)) {
+        let source = SOURCE;
+        for (const [find, replace] of patches) {
+            if (source.split (find).length !== 2) throw new Error ('patch text not found exactly once: ' + find);
+            source = source.replace (find, () => replace);
+        }
+        compiled.set (key, new vm.Script (source + '\n;this.__PP = PluginParameters;'));
+    }
+    return compiled.get (key);
+}
+
+function makeHost (settings = {}, patches = [])
+{
+    const code = compile (patches);
     let info = { playing: false }, now = 0;
     const out = [];              // { on, beat, channel, pitch, velocity, immediate }
     class NoteOn  { send () { out.push ({ on: true,  beat: now, channel: this.channel, pitch: this.pitch, velocity: this.velocity, immediate: true }); }

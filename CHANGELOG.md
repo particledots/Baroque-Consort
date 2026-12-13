@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 — milestone 3: the five composing modes
+
+- Dorian, Harmonic Minor, Phrygian Shade, Major and Mixolydian, composed as they play, matching the script note for
+  note: ground or wandering bass, the A A′ B A form, locks and mutation, 4/4 and 3/4, New Seed.
+- Ending, From Bar, Bow Length and Swell work in these modes too.
+- Four approved fixes to the script's behaviour in these modes (see README, e to h).
+- The panel: the composing controls are live; controls that do nothing at the moment are dimmed; the strip shows the
+  bar, place in the form and ground.
+- Cold Song plays exactly what 0.2.0 plays; 0.1.0 and 0.2.0 projects open unchanged; the control list is the same.
+
 ## 0.2.0 — milestone 2: the Playing row
 
 - **Swell:** each chord's rise and fall in loudness sent as CC 11, CC 1 or CC 2, with a Depth.

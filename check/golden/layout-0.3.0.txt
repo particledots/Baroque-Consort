@@ -1,0 +1,34 @@
+0 root v1 | Root Pitch | range 36.0000..64.0000 step 1.0000 | default 48.0000
+1 seed v1 | Seed | range 1000.0000..9999.0000 step 1.0000 | default 2468.0000 | not automatable
+2 mode v1 | Harmonic Mode | range 0.0000..5.0000 step 1.0000 | default 5.0000 | choices Dorian (minor mode);Harmonic Minor;Phrygian Shade;Major;Mixolydian;Cold Song (Chromatic Minor)
+3 phraseLength v1 | Phrase Length | range 0.0000..2.0000 step 1.0000 | default 1.0000 | choices 2 Bars;4 Bars;8 Bars
+4 style v1 | Rhythmic Style | range 0.0000..2.0000 step 1.0000 | default 0.0000 | choices Dotted Baroque;Consort Flowing;Lament Passacaglia
+5 suspensions v1 | Suspensions | range 0.0000..100.0000 step 1.0000 | default 65.0000
+6 chromatic v1 | Cross-Relation / Chromatic | range 0.0000..100.0000 step 1.0000 | default 35.0000
+7 ornaments v1 | Ornaments | range 0.0000..100.0000 step 1.0000 | default 40.0000
+8 lockBass v1 | Lock Ground Bass | range 0.0000..1.0000 step 1.0000 | default 0.0000 | choices Unlocked;Locked
+9 lockInner v1 | Lock Inner Voice | range 0.0000..1.0000 step 1.0000 | default 0.0000 | choices Unlocked;Locked
+10 lockUpper v1 | Lock Upper Voice | range 0.0000..1.0000 step 1.0000 | default 0.0000 | choices Unlocked;Locked
+11 mutation v1 | Mutation % (Locked) | range 0.0000..50.0000 step 1.0000 | default 0.0000
+12 newSeed v1 | Force New Seed | range 0.0000..1.0000 step 1.0000 | default 0.0000 | not automatable | choices Normal;Reseed Next Process Block
+13 picardy v1 | Picardy Third % | range 0.0000..100.0000 step 1.0000 | default 50.0000
+14 groundSource v1 | Ground Source | range 0.0000..1.0000 step 1.0000 | default 0.0000 | choices Chord Pool;Wandering
+15 poolSize v1 | Pool Size | range 0.0000..1.0000 step 1.0000 | default 1.0000 | choices 4 Grounds;8 Grounds
+16 changeEvery v1 | Change Ground Every | range 0.0000..2.0000 step 1.0000 | default 1.0000 | choices Phrase;2 Phrases;4 Phrases
+17 form v1 | Form | range 0.0000..1.0000 step 1.0000 | default 1.0000 | choices Off;A A' B A
+18 timeFeel v1 | Time Feel | range 0.0000..2.0000 step 1.0000 | default 0.0000 | choices Common Time (4/4);Sarabande (3/4);Chaconne (3/4)
+19 hemiola v1 | Hemiola % (3/4 only) | range 0.0000..100.0000 step 1.0000 | default 50.0000
+20 passing v1 | Passing Notes | range 0.0000..100.0000 step 1.0000 | default 30.0000
+21 variation v1 | Cold Song Variation | range 0.0000..100.0000 step 1.0000 | default 0.0000
+22 singer v1 | Singer (Ch 5) | range 0.0000..1.0000 step 1.0000 | default 0.0000 | choices On;Off
+23 tempoSource v1 | Tempo | range 0.0000..1.0000 step 1.0000 | default 0.0000 | choices Own BPM;Follow Logic
+24 bpm v1 | BPM | range 20.0000..200.0000 step 1.0000 | default 40.0000
+25 partBass v1 | Bass (Ch 1) | range 0.0000..1.0000 step 1.0000 | default 1.0000 | switch
+26 partAlto v1 | Alto (Ch 2) | range 0.0000..1.0000 step 1.0000 | default 1.0000 | switch
+27 partTop v1 | Top (Ch 3) | range 0.0000..1.0000 step 1.0000 | default 1.0000 | switch
+28 partTenor v1 | Tenor (Ch 4) | range 0.0000..1.0000 step 1.0000 | default 1.0000 | switch
+29 ending v1 | Ending | range 0.0000..1.0000 step 1.0000 | default 0.0000 | choices Repeat;Play Once
+30 startBar v1 | Start At Bar | range 1.0000..36.0000 step 1.0000 | default 1.0000
+31 bowLength v1 | Bow Length | range 25.0000..200.0000 step 1.0000 | default 100.0000
+32 swell v1 | Swell | range 0.0000..3.0000 step 1.0000 | default 0.0000 | choices Off;CC 11 Expression;CC 1 Mod Wheel;CC 2 Breath
+33 swellDepth v1 | Swell Depth | range 0.0000..100.0000 step 1.0000 | default 100.0000

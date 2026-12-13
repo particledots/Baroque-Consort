@@ -318,8 +318,73 @@ static void testTransport()
     CHECK (! n.takeNewSeed (seed), "only once per press");
 }
 
+// The five generated modes: what the comparison with the script cannot show (the plugin's own rules).
+static void testGenerated()
+{
+    for (int mode = 0; mode < 5; ++mode)
+    {
+        Player p; Settings s; s.mode = mode;
+        const auto a = block (p, at (0.0), s);
+        CHECK (ons (a) == 3 && a.front().offset == 0, "mode %d: Play starts at once on three notes (%d)", mode, ons (a));
+        CHECK (p.bar() == 1 && p.phraseBars() == 4 && p.section() == 0 && p.ground() >= 0 && ! p.locked(), "mode %d: the panel says bar 1 of 4, A", mode);
+        CHECK (block (p, HostBlock(), s).size() == 3 && p.heldCount() == 0, "mode %d: Stop ends them", mode);
+    }
+    {   // Play Once: a round of four phrases, then silence until Stop and Play
+        Player p; Settings s; s.mode = 0; s.once = true; s.tempoSource = kFollowLogic;
+        double ppq = 0.0;
+        Instrument in;
+        const auto a = playFor (p, s, ppq, 63.0, &in);
+        CHECK (lastOnBeat (a) > 56.0, "four phrases are played (to %f)", lastOnBeat (a));
+        const auto b = playFor (p, s, ppq, 40.0, &in);
+        CHECK (lastOnBeat (b) < 64.0 && in.on.empty() && p.bar() == 0, "then nothing (%f)", lastOnBeat (b));
+        in.take (block (p, HostBlock(), s), 512);
+        CHECK (ons (block (p, at (0.0), s)) == 3, "and Play starts again");
+    }
+    {   // every section of A A' B A, on any phrase length and feel
+        for (int len = 0; len < 3; ++len)
+            for (int feel = 0; feel < 3; ++feel)
+            {
+                Player p; Settings s; s.mode = 0; s.tempoSource = kFollowLogic;
+                s.compose.phraseLength = len; s.compose.timeFeel = feel;
+                const int phrase = barsPerPhrase (len) * beatsPerBar (feel);
+                double ppq = 0.0;
+                for (int i = 0; i < 6; ++i)
+                {
+                    block (p, at (ppq = i * phrase), s);
+                    CHECK (p.section() == i % 4 && p.phraseBars() == barsPerPhrase (len) && p.bar() == 1,
+                           "phrase %d of length %d feel %d: section %d bar %d", i, len, feel, p.section(), p.bar());
+                }
+            }
+    }
+    {   // parts: only the three; Tenor and Singer change nothing
+        Player p, q; Settings s, t; s.mode = t.mode = 2;
+        t.part[3] = false; t.singer = false;
+        double a = 0.0, b = 0.0;
+        const auto x = playFor (p, s, a, 40.0), y = playFor (q, t, b, 40.0);
+        bool only = true;
+        for (auto& e : x) only = only && e.channel >= 1 && e.channel <= 3;
+        CHECK (only && x.size() == y.size(), "channels 1 to 3 only");
+        Player r; Settings u; u.mode = 2; u.part[1] = false;
+        double c = 0.0;
+        for (auto& e : playFor (r, u, c, 40.0)) CHECK (e.channel != 2, "Alto unlit is silent");
+    }
+    {   // in and out of Cold Song while playing
+        Player p; Settings s; s.tempoSource = kFollowLogic;
+        Instrument in;
+        double ppq = 0.0;
+        for (int i = 0; i < 40; ++i)
+        {
+            s.mode = i % 2 == 0 ? kColdSongMode : i % 5;
+            const auto ev = playFor (p, s, ppq, 3.3, &in);
+            CHECK (ons (ev) > 0, "mode %d plays after a switch", s.mode);
+        }
+        in.take (block (p, HostBlock(), s), 512);
+        CHECK (in.on.empty() && p.heldCount() == 0, "nothing left on");
+    }
+}
+
 // Every control moved at random, Logic stopping, jumping and cycling, odd block sizes: nothing may stay on.
-static void fuzz (unsigned start, int blocks, bool extras)
+static void fuzz (unsigned start, int blocks, bool extras, bool modes = false)
 {
     std::mt19937 rng (start);
     auto r = [&] (int lo, int hi) { return (int) (rng() % (unsigned) (hi - lo + 1)) + lo; };
@@ -350,6 +415,28 @@ static void fuzz (unsigned start, int blocks, bool extras)
             if (r (0, 29) == 0) s.swell = r (0, 3);
             if (r (0, 39) == 0) s.swellDepth = r (0, 100);
         }
+        if (modes)
+        {
+            auto& c = s.compose;
+            if (r (0, 49) == 0) s.mode = r (0, 5);
+            if (r (0, 59) == 0) c.phraseLength = r (0, 2);
+            if (r (0, 59) == 0) c.style = r (0, 2);
+            if (r (0, 29) == 0) c.suspensions = r (0, 100);
+            if (r (0, 29) == 0) c.chromatic = r (0, 100);
+            if (r (0, 29) == 0) c.ornaments = r (0, 100);
+            if (r (0, 29) == 0) c.passing = r (0, 100);
+            if (r (0, 29) == 0) c.picardy = r (0, 100);
+            if (r (0, 29) == 0) c.hemiola = r (0, 100);
+            if (r (0, 49) == 0) c.lockBass = r (0, 2) == 0;
+            if (r (0, 49) == 0) c.lockInner = r (0, 2) == 0;
+            if (r (0, 49) == 0) c.lockUpper = r (0, 2) == 0;
+            if (r (0, 29) == 0) c.mutation = r (0, 50);
+            if (r (0, 69) == 0) c.wander = r (0, 1) != 0;
+            if (r (0, 69) == 0) c.poolSize = r (0, 1);
+            if (r (0, 69) == 0) c.changeEvery = r (0, 2);
+            if (r (0, 69) == 0) c.form = r (0, 1) != 0;
+            if (r (0, 69) == 0) c.timeFeel = r (0, 2);
+        }
         const int n = r (0, 9) == 0 ? r (0, 2) : r (16, 8192);
         in.take (block (p, h, s, n, sr), n);
         int movedPerChannel[6] = {};
@@ -357,7 +444,7 @@ static void fuzz (unsigned start, int blocks, bool extras)
         for (int ch = 1; ch <= 5; ++ch) CHECK (movedPerChannel[ch] <= 1, "two controllers moved on channel %d", ch);
         if (n > 0 && (! h.playing || s.swell == 0 || s.muted)) CHECK (in.moved() == 0, "%d controllers left moved", in.moved());
         for (int ch = 1; n > 0 && ch <= 5; ++ch)
-            if (! (ch == 5 ? s.singer : s.part[ch - 1]))
+            if (! (ch == 5 ? s.singer : s.part[ch - 1]) || (ch > 3 && s.mode != kColdSongMode))
             {
                 for (auto& c : in.cc) if (c.first.first == ch) CHECK (c.second == restOf (c.first.second), "unlit part %d left moved", ch);
             }
@@ -383,9 +470,11 @@ int main()
     testOnce();
     testBowLength();
     testSwell();
+    testGenerated();
     for (unsigned k = 0; k < 8; ++k) fuzz (100 + k, 40000, false);
     for (unsigned k = 0; k < 8; ++k) fuzz (900 + k, 40000, true);
-    std::printf ("stuck-note fuzz: 640000 blocks\n");
+    for (unsigned k = 0; k < 8; ++k) fuzz (1700 + k, 40000, true, true);
+    std::printf ("stuck-note fuzz: 960000 blocks\n");
     std::printf ("engine tests: %lld checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

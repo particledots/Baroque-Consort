@@ -1,6 +1,8 @@
 // Reads scenarios on stdin and writes the engine's events. Used by tools/scripter/test/compare.js.
 //   S                                   a fresh player
 //   P root seed variation singer bass alto top tenor tempoSource bpm newSeed once startBar bowLength swell swellDepth
+//     [mode phraseLength style suspensions chromatic ornaments passing picardy hemiola lockBass lockInner lockUpper
+//      mutation wander poolSize changeEvery form timeFeel]     the generated modes; without them: Cold Song
 //   B playing havePpq ppq hostBpm numSamples looping loopStart loopEnd
 //   E                                   end of the scenario
 // Output per scenario: one line per event "on beat channel note velocity" (on = 1 or 0), or for a control change
@@ -45,6 +47,18 @@ int main()
             in >> s.rootPitch >> seed >> s.variation >> singer >> p0 >> p1 >> p2 >> p3 >> s.tempoSource >> s.bpm >> fresh
                >> once >> s.startBar >> s.bowLength >> s.swell >> s.swellDepth;
             s.once = once != 0;
+            s.mode = 5;
+            s.compose = {};
+            int mode = 0;
+            if (in >> mode)
+            {
+                auto& c = s.compose;
+                int lb = 0, li = 0, lu = 0, wander = 0, form = 0;
+                s.mode = mode;
+                in >> c.phraseLength >> c.style >> c.suspensions >> c.chromatic >> c.ornaments >> c.passing >> c.picardy >> c.hemiola
+                   >> lb >> li >> lu >> c.mutation >> wander >> c.poolSize >> c.changeEvery >> form >> c.timeFeel;
+                c.lockBass = lb != 0; c.lockInner = li != 0; c.lockUpper = lu != 0; c.wander = wander != 0; c.form = form != 0;
+            }
             s.seed = seedWritten ? writtenSeed : seed;   // after New Seed, the Seed control keeps the new value
             s.singer = singer != 0;
             s.part[0] = p0 != 0; s.part[1] = p1 != 0; s.part[2] = p2 != 0; s.part[3] = p3 != 0;

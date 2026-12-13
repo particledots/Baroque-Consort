@@ -45,8 +45,16 @@ public:
 
     juce::AudioProcessorValueTreeState& getValueTreeState() { return apvts; }
 
-    // What the panel shows: the bar being played (1 to 36), or 0.
+    // What the panel shows: the bar being played (Cold Song: 1 to 36 of the piece; the other modes: of the phrase),
+    // or 0; and, of a composed phrase, how long it is, its section (0 A, 1 A', 2 B, 3 A; -1 none), its ground (0 to 7;
+    // -1 wandering) and whether a part is locked.
     int currentBar() const { return shownBar.load(); }
+    struct PhraseShown { int bars, section, ground; bool locked; };
+    PhraseShown currentPhrase() const
+    {
+        const int v = shownPhrase.load();
+        return { v & 15, ((v >> 4) & 15) - 1, ((v >> 8) & 15) - 1, ((v >> 12) & 1) != 0 };
+    }
 
     // New Seed: the audio thread takes the press; this writes the new Seed and lets the button go (message thread).
     void applyPendingSeed();
@@ -65,6 +73,7 @@ private:
     double rate = 48000.0;
     std::atomic<bool> pendingAllOff { false };
     std::atomic<int> shownBar { 0 }, pendingSeed { -1 };
+    std::atomic<int> shownPhrase { 4 };
     std::atomic<int> zoom { kDefaultZoom };
 
     void process (juce::MidiBuffer& midi, int numSamples, bool bypassed);

@@ -11,6 +11,15 @@
 // own-BPM clock (the script is run with its beats), and "a note that starts again while still sounding is ended
 // first" (possible only when a control moves in the middle of an eighth).
 //
+// Milestone 3, the five generated modes, has four more approved differences (Bryn, 2026-12-12). For these modes the
+// script is run with each fault mended by replacing that piece of its text, and each is also shown in the script as it
+// is written:
+//   e. every Play starts fresh: after a Stop the same settings give the same music
+//   f. nothing is composed before bar 1, so a count-in does not change the music
+//   g. Cold Song Variation does not restart or change these modes
+//   h. a locked part moves with the Key; a change of Mode, Phrase Length, Time Feel or Ground Source lets it go
+// Left as it is: a Wandering bass can, rarely, sound a natural against a raised note above it.
+//
 // Milestone 2's controls are not in the script, so each is held against the script's notes changed in the one way the
 // control says: From Bar = the script started that many bars later; Bow Length = every length multiplied; Play Once =
 // cut after bar 36; Swell = the same notes, with a controller that follows the script's own velocities. And with all
@@ -33,24 +42,47 @@ const randomSettings = () => Object.assign (defaults(), {
     root: randInt (36, 64), seed: randInt (1000, 9999), variation: pick ([0, 1, 37, 100, randInt (0, 100)]),
     singer: rand() < 0.8 ? 1 : 0, part: [0, 0, 0, 0].map (() => (rand() < 0.85 ? 1 : 0)) });
 
-const scriptParams = (s) => ({ 'Harmonic Mode': 5, 'Root Pitch': s.root, 'Seed': s.seed,
-    'Cold Song Variation': s.variation, 'Singer (Ch 5)': s.singer ? 0 : 1 });
+const isGenerated = (s) => s.mode !== undefined && s.mode < 5;
+// every control of the script but the Seed (which New Seed changes inside the script)
+const scriptControls = (s) => Object.assign ({ 'Harmonic Mode': isGenerated (s) ? s.mode : 5, 'Root Pitch': s.root,
+    'Cold Song Variation': s.variation, 'Singer (Ch 5)': s.singer ? 0 : 1 }, s.g === undefined ? {} : {
+    'Phrase Length': s.g.phraseLength, 'Rhythmic Style': s.g.style, 'Suspensions': s.g.suspensions,
+    'Cross-Relation / Chromatic': s.g.chromatic, 'Ornaments': s.g.ornaments, 'Passing Notes': s.g.passing,
+    'Picardy Third %': s.g.picardy, 'Hemiola % (3/4 only)': s.g.hemiola, 'Lock Ground Bass': s.g.lockBass,
+    'Lock Inner Voice': s.g.lockInner, 'Lock Upper Voice': s.g.lockUpper, 'Mutation % (Locked)': s.g.mutation,
+    'Ground Source': s.g.wander, 'Pool Size': s.g.poolSize, 'Change Ground Every': s.g.changeEvery, 'Form': s.g.form,
+    'Time Feel': s.g.timeFeel });
+const scriptParams = (s) => Object.assign (scriptControls (s), { 'Seed': s.seed });
+
+// The approved fixes to the generated modes, as replacements in the script's text.
+const FIX = {
+    e: [['state.cycleIndex = -1; state.phraseCount = 0; return;',
+         'state.cycleIndex = -1; state.phraseCount = 0; state.signature = ""; return;']],
+    f: [['for (var currentCycle = firstCycle; currentCycle <= lastCycle; currentCycle++) {',
+         'for (var currentCycle = firstCycle; currentCycle <= lastCycle; currentCycle++) { if (currentCycle < 0) continue;']],
+    g: [['timeFeel, seed, GetParameter("Cold Song Variation")]', 'timeFeel, seed, coldSong ? GetParameter("Cold Song Variation") : 0]']],
+    h: [['var keepBass = lockBass && state.bassPhrase.length > 0, keepInner = lockInner && state.innerPhrase.length > 0, keepUpper = lockUpper && state.upperPhrase.length > 0; if (!lockBass) state.ground = -1; if (!lockBass && !lockInner && !lockUpper) state.plan = null;',
+         'var lockKey = [modeIdx, beatsPerPhrase, timeFeel, usePool].join(","), released = state.lockKey !== lockKey; ' +
+         'var holdBass = lockBass && !released, holdInner = lockInner && !released, holdUpper = lockUpper && !released; ' +
+         'if (!released && rootPitch !== state.lockRoot) { var moved = rootPitch - state.lockRoot; [[holdBass, state.bassPhrase], [holdInner, state.innerPhrase], [holdUpper, state.upperPhrase]].forEach(function (h) { if (h[0]) h[1].forEach(function (n) { n.pitch = clampMidi(n.pitch + moved); if (n.home !== undefined) n.home = clampMidi(n.home + moved); }); }); } ' +
+         'state.lockKey = lockKey; state.lockRoot = rootPitch; ' +
+         'var keepBass = holdBass && state.bassPhrase.length > 0, keepInner = holdInner && state.innerPhrase.length > 0, keepUpper = holdUpper && state.upperPhrase.length > 0; if (!holdBass) state.ground = -1; if (!holdBass && !holdInner && !holdUpper) state.plan = null;']] };
+const ALL_FIXES = [...FIX.e, ...FIX.f, ...FIX.g, ...FIX.h];
 
 // A scenario: a list of steps { s: settings, from, n, hostBpm, playing, loop } built by the helpers below.
 const PSR = 48000;
 const beatsPer = (bpm) => bpm / (60 * PSR);
 
 // ---- the reference: the script, run over the same blocks -----------------------------------------------------------
-function scriptNotes (steps)
+function scriptNotes (steps, patches)
 {
-    const h = makeHost (scriptParams (steps[0].s));
+    if (patches === undefined) patches = steps.some ((st) => isGenerated (st.s)) ? ALL_FIXES : [];
+    const h = makeHost (scriptParams (steps[0].s), patches);
     const notes = [];
     let prevSeed = steps[0].s.seed;
     for (const st of steps) {
         const s = st.s;
-        h.params['Root Pitch'] = s.root;
-        h.params['Cold Song Variation'] = s.variation;
-        h.params['Singer (Ch 5)'] = s.singer ? 0 : 1;
+        Object.assign (h.params, scriptControls (s));
         if (s.seed !== prevSeed) { h.params['Seed'] = s.seed; prevSeed = s.seed; }
         if (st.pressNewSeed) h.params['Force New Seed'] = 1;
         const mark = h.out.length;
@@ -62,7 +94,7 @@ function scriptNotes (steps)
             const on = fresh[i], off = fresh[i + 1];
             if (! on.on || off.on || on.pitch !== off.pitch || on.channel !== off.channel) throw new Error ('script events not in pairs');
             if (on.channel <= 4 && ! s.part[on.channel - 1]) continue;
-            notes.push ({ on: on.beat - 1, off: off.beat - 1, ch: on.channel, p: on.pitch, v: on.velocity, start: st.sFrom });
+            notes.push ({ on: on.beat - 1, off: off.beat - 1, ch: on.channel, p: on.pitch, v: on.velocity, start: st.sFrom, looped: !! st.loop });
         }
     }
     return notes;
@@ -74,7 +106,9 @@ function engineInput (steps)
     const lines = ['S'];
     for (const st of steps) {
         const s = st.s;
-        lines.push (`P ${s.root} ${s.seed} ${s.variation} ${s.singer} ${s.part.join (' ')} ${s.source} ${s.bpm} ${s.newSeed} ${s.once} ${s.startBar} ${s.bowLength} ${s.swell} ${s.depth}`);
+        const g = s.g;
+        const composed = isGenerated (s) ? ` ${s.mode} ${g.phraseLength} ${g.style} ${g.suspensions} ${g.chromatic} ${g.ornaments} ${g.passing} ${g.picardy} ${g.hemiola} ${g.lockBass} ${g.lockInner} ${g.lockUpper} ${g.mutation} ${g.wander} ${g.poolSize} ${g.changeEvery} ${g.form} ${g.timeFeel}` : '';
+        lines.push (`P ${s.root} ${s.seed} ${s.variation} ${s.singer} ${s.part.join (' ')} ${s.source} ${s.bpm} ${s.newSeed} ${s.once} ${s.startBar} ${s.bowLength} ${s.swell} ${s.depth}${composed}`);
         lines.push (`B ${st.playing === false ? 0 : 1} 1 ${st.ppq} ${st.hostBpm} ${st.n} ${st.loop ? 1 : 0} ${st.loop ? st.loop[0] : 0} ${st.loop ? st.loop[1] : 0}`);
     }
     lines.push ('E');
@@ -115,9 +149,12 @@ function engineRun (scenarios)
 // (Notes of one pitch on one channel are listed in the order they are played, also round a cycle.)
 function cutOverlaps (notes)
 {
-    const last = new Map();
+    const last = new Map(), lap = {}, latest = {};
     for (const n of notes) {
-        const key = n.ch * 128 + n.p, before = last.get (key);
+        // a channel's notes come in the order they are played, so one that is earlier than the last has gone round the cycle
+        if (n.looped && n.on < latest[n.ch] - 1e-9) lap[n.ch] = (lap[n.ch] || 0) + 1;
+        latest[n.ch] = n.on;
+        const key = `${lap[n.ch] || 0} ${n.ch} ${n.p}`, before = last.get (key);
         if (before && before.on < n.on && before.off > n.on) before.off = n.on;   // not across a jump back
         last.set (key, n);
     }
@@ -338,6 +375,218 @@ for (let i = 0; i < 36; ++i) {      // Swell: the notes do not change
     add (`swell ${i}`, steps, 144, () => cutOverlaps (laterScript (steps, s.startBar)));
 }
 
+// ---- 10. milestone 3: the five generated modes ----------------------------------------------------------------------
+const cold = scenarios.length;        // everything above is what 0.2.0 was tested with: it must come out as it did then
+
+const barsOf = (s) => [2, 4, 8][s.g.phraseLength];
+const barOf = (s) => (s.g.timeFeel === 0 ? 4 : 3);
+const phraseOf = (s) => barsOf (s) * barOf (s);
+const gDefaults = () => ({ phraseLength: 1, style: 0, suspensions: 65, chromatic: 35, ornaments: 40, passing: 30, picardy: 50,
+    hemiola: 50, lockBass: 0, lockInner: 0, lockUpper: 0, mutation: 0, wander: 0, poolSize: 1, changeEvery: 1, form: 1, timeFeel: 0 });
+const amount = () => pick ([0, 100, randInt (0, 100), randInt (0, 100), randInt (0, 100)]);
+const chance = (p) => (rand() < p ? 1 : 0);
+const randomG = () => ({ phraseLength: randInt (0, 2), style: randInt (0, 2), suspensions: amount(), chromatic: amount(),
+    ornaments: amount(), passing: amount(), picardy: amount(), hemiola: amount(), lockBass: chance (0.12),
+    lockInner: chance (0.12), lockUpper: chance (0.12), mutation: pick ([0, 0, 25, 50, randInt (0, 50)]),
+    wander: chance (0.3), poolSize: chance (0.6), changeEvery: randInt (0, 2), form: chance (0.6), timeFeel: pick ([0, 0, 1, 2]) });
+const generated = (extra = {}, g = {}) => Object.assign (defaults(), { mode: 0, g: Object.assign (gDefaults(), g) }, extra);
+const randomGenerated = (extra = {}, g = {}) => Object.assign (randomSettings(), { mode: randInt (0, 4), g: Object.assign (randomG(), g) }, extra);
+const own = (source) => (source ? {} : { source: 0, bpm: randInt (40, 200) });
+const playedByScript = (steps) => cutOverlaps (scriptNotes (forScript (steps)));
+const addG = (name, steps, until, reference) => add (name, steps, until, reference || (() => playedByScript (steps)));
+
+for (let mode = 0; mode < 5; ++mode) {
+    addG (`mode ${mode} defaults, Follow Logic`, walk (generated ({ mode }), { beats: 210 }), 208);
+    addG (`mode ${mode} defaults, own BPM`, walk (generated ({ mode, source: 0, bpm: 40 }), { beats: 82, hostBpm: 87, minN: 1024, maxN: 8192 }), 80);
+}
+for (let i = 0; i < 500; ++i) {      // any settings, several phrases
+    const s = randomGenerated (own (i % 2));
+    const beats = phraseOf (s) * randInt (5, 10);
+    addG (`composed ${i}`, walk (s, { beats: beats + 4, minN: 512, maxN: 8192, hostBpm: pick ([87, 120, 200]) }), beats);
+}
+
+const movesG = { chance: 0.03, apply: (s) => {
+    const n = Object.assign ({}, s, { part: s.part.slice(), g: Object.assign ({}, s.g) });
+    const g = randomG();
+    const key = pick (Object.keys (g));
+    switch (randInt (0, 7)) {
+        case 0: n.root = pick ([Math.min (64, n.root + 1), Math.max (36, n.root - 2), randInt (36, 64)]); break;
+        case 1: n.seed = randInt (1000, 9999); break;
+        case 2: { if (rand() < 0.4) n.mode = randInt (0, 4); else n.variation = randInt (0, 100); break; }
+        case 3: { const k = pick (['lockBass', 'lockInner', 'lockUpper']); n.g[k] = 1 - n.g[k]; break; }
+        case 4: { const k = randInt (0, 2); n.part[k] = 1 - n.part[k]; break; }
+        default: n.g[key] = g[key];
+    }
+    return n;
+} };
+for (let i = 0; i < 300; ++i)
+    addG (`moving composing controls ${i}`, walk (randomGenerated (own (i % 3)), { beats: 150, change: movesG, minN: 256, maxN: 8192, hostBpm: 120 }), 144);
+
+// In and out of Cold Song while playing.
+for (let i = 0; i < 40; ++i) {
+    let s = randomGenerated();
+    const to = { chance: 0.015, apply: (x) => Object.assign ({}, x, { mode: x.mode === 5 ? randInt (0, 4) : 5 }) };
+    addG (`in and out of Cold Song ${i}`, walk (s, { beats: 140, change: to, minN: 512, maxN: 4096, hostBpm: 120 }), 136);
+}
+
+// Logic's cycle: one phrase (it repeats), or several (new music on every lap), the block straddling the edge or cut there.
+for (let i = 0; i < 60; ++i) {
+    const s = randomGenerated ({}, i % 2 ? { lockBass: 0, lockInner: 0, lockUpper: 0 } : {});
+    const bar = barOf (s);
+    const left = bar * randInt (0, 24), len = i < 30 ? phraseOf (s) : bar * randInt (1, 12);
+    const saved = rng;
+    const straddle = walk (s, { start: left, beats: len * 3.5, loop: [left, left + len], minN: 128, maxN: 2048 });
+    addG (`composed cycle ${i}`, straddle, 1e9);
+    scenarios[scenarios.length - 1].trim = 1;
+    rng = saved;
+    const cut = walk (s, { start: left, beats: len * 3.5, loop: [left, left + len], minN: 128, maxN: 2048, split: true });
+    addG (`composed cycle cut at the edge ${i}`, cut, 1e9, () => playedByScript (straddle));
+    scenarios[scenarios.length - 1].trim = 2;
+}
+
+for (let i = 0; i < 40; ++i) {      // New Seed
+    const s = randomGenerated (own (i % 2), i % 4 ? { lockBass: 0, lockInner: 0, lockUpper: 0 } : {});
+    const beats = phraseOf (s) * 7;
+    const steps = walk (s, { beats: beats + 4, minN: 512, maxN: 2048, hostBpm: 120 });
+    const at = randInt (3, Math.floor (steps.length / 2));
+    steps[at].pressNewSeed = true;
+    for (let k = at; k < steps.length; ++k) steps[k].s = Object.assign ({}, steps[k].s, { newSeed: 1 });
+    addG (`composed new seed ${i}`, steps, beats);
+}
+
+// From Bar: the script is first given the bars before in one silent block, then played from there.
+function composedLater (steps, offset)
+{
+    const played = forScript (steps).map ((st) => Object.assign ({}, st, { sFrom: st.sFrom + offset }));
+    const first = steps[0].sFrom;
+    const before = offset > 0 ? [{ s: steps[0].s, n: PSR, hostBpm: offset * 60, sFrom: first, playing: true }] : [];
+    return scriptNotes ([...before, ...played])
+        .filter ((n) => ! (offset > 0 && n.start === first))          // the silent block's notes are not heard
+        .map ((n) => Object.assign (n, { on: n.on - offset, off: n.off - offset }))
+        .filter ((n) => n.on >= first - 1e-6);
+}
+for (let i = 0; i < 80; ++i) {
+    const startBar = i < 4 ? [2, 5, 9, 36][i] : randInt (1, 36);
+    const s = randomGenerated (Object.assign ({ startBar }, own (i % 2)));
+    const offset = barOf (s) * (startBar - 1);
+    const beats = phraseOf (s) * 5;
+    const start = i % 8 === 3 ? phraseOf (s) * randInt (1, 6) : 0;
+    const steps = walk (s, { start, beats: beats + 4, minN: 1024, maxN: 8192, hostBpm: pick ([87, 120]) });
+    const firstBeat = steps[0].sFrom;
+    addG (`composed from bar ${startBar} #${i}`, steps, firstBeat + beats, () => cutOverlaps (composedLater (steps, offset)));
+}
+for (let i = 0; i < 60; ++i) {      // Bow Length
+    const bowLength = i < 6 ? [25, 25, 139, 140, 200, 200][i] : randInt (25, 200);
+    const s = randomGenerated (Object.assign ({ bowLength }, own (i % 2)));
+    const beats = phraseOf (s) * 5;
+    const steps = walk (s, { beats: beats + 4, minN: 1024, maxN: 8192, hostBpm: 120 });
+    addG (`composed bow ${bowLength} #${i}`, steps, beats, () => cutOverlaps (longer (scriptNotes (forScript (steps)), bowLength)));
+}
+for (let i = 0; i < 40; ++i) {      // Play Once: a round of four phrases, however long Logic runs on
+    const startBar = i < 10 ? 1 : randInt (1, 36);
+    const s = randomGenerated (Object.assign ({ once: 1, startBar }, own (i % 2)));
+    const offset = barOf (s) * (startBar - 1);
+    const composedByThen = Math.floor (offset / phraseOf (s)) + 1;
+    const end = Math.ceil (composedByThen / 4) * 4 * phraseOf (s) - offset;
+    const steps = walk (s, { beats: end + 3 * phraseOf (s), minN: 1024, maxN: 8192, hostBpm: 120 });
+    addG (`composed once from bar ${startBar} #${i}`, steps, 1e9, () => cutOverlaps (composedLater (steps, offset)).filter ((n) => n.on < end - 1e-6));
+}
+const composedSwells = [];
+for (let i = 0; i < 60; ++i) {      // Swell: the notes do not change
+    const s = randomGenerated (Object.assign ({ swell: 1 + (i % 3), depth: i < 30 ? 100 : pick ([0, 25, 50, 100]) }, own (i % 2)), { wander: i % 2 ? 1 : 0 });
+    const beats = phraseOf (s) * 5;
+    const steps = walk (s, { beats: beats + 4, minN: 256, maxN: 8192, hostBpm: 120 });
+    composedSwells.push ({ index: scenarios.length, s, beats });
+    addG (`composed swell ${i}`, steps, beats);
+}
+
+// The controller starts soft where a chord starts: at the start of every phrase and at both chords of the cadence, and
+// (Wandering) at every bass note; in between it rises to full. Only the three lit parts get it.
+function checkComposedSwells (results)
+{
+    let looked = 0, highest = 0;
+    for (const { index, s, beats } of composedSwells) {
+        const { notes, controls } = results[index];
+        const cc = [0, 11, 1, 2][s.swell];
+        const soft = 127 - (s.depth / 100) * 63;
+        if (controls.some ((c) => c.cc !== cc)) fail (`composed swell: a controller other than CC ${cc}`);
+        for (let ch = 1; ch <= 5; ++ch) {
+            const got = controls.filter ((c) => c.ch === ch);
+            const lit = ch <= 3 && !! s.part[ch - 1];
+            if ((got.length > 0) !== lit) fail (`composed swell: channel ${ch} is ${lit ? 'lit and got nothing' : 'unlit and got a controller'}`);
+        }
+        for (const c of controls) {
+            if (c.v < Math.floor (soft) || c.v > 127) fail (`composed swell: value ${c.v} at depth ${s.depth}`);
+            if (s.depth === 100) highest = Math.max (highest, c.v);
+        }
+        const phrase = phraseOf (s), bar = barOf (s);
+        for (const n of notes) {
+            if (n.ch !== 1 || n.on >= beats) continue;
+            const rel = n.on - Math.floor ((n.on + 1e-6) / phrase) * phrase;
+            const atStart = rel < 1e-6 || Math.abs (rel - (phrase - bar)) < 1e-6 || (s.g.wander === 1 && rel < phrase - bar - 0.001);
+            if (! atStart) continue;
+            ++looked;
+            if (n.level === undefined || Math.abs (n.level - soft) > 1.6)
+                fail (`composed swell: at beat ${n.on} the controller is ${n.level}, a chord starts there so ${soft.toFixed (1)} was expected`);
+        }
+    }
+    if (looked < 300 || highest !== 127) fail (`composed swell: ${looked} chord starts looked at, highest ${highest}`);
+    console.log (`composed swell: soft at ${looked} chord starts, full at ${highest}`);
+}
+
+// ---- 11. the approved fixes to the generated modes: the script as written has each fault, the engine does not ----------
+const without = (fix) => Object.keys (FIX).filter ((k) => k !== fix).flatMap ((k) => FIX[k]);
+const onList = (notes, until) => list (notes, until).join ('\n');
+function composedFixes()
+{
+    const s = generated ({ mode: 0 });
+    const stop = { s, n: 1000, hostBpm: 120, ppq: 0, sFrom: 0, playing: false };
+    const once = walk (s, { beats: 66, minN: 1000, maxN: 1001 });
+    const onceMusic = onList (scriptNotes (once), 64);
+    {   // e: stopped during the second phrase, then played again
+        const first = walk (s, { beats: 24, minN: 1000, maxN: 1001 }), again = walk (s, { beats: 34, minN: 1000, maxN: 1001 });
+        const steps = [...first, stop, ...again];
+        const [got] = engineRun ([{ steps }]);
+        same ('fix e: Play, Stop, Play', list (scriptNotes (steps), 32), list (got.notes, 32));
+        const second = scriptNotes (steps, without ('e')).slice (scriptNotes (first, without ('e')).length);
+        fixes.push (['e', onList (second, 32) !== onList (scriptNotes (again), 32), 'as written, a second Play composes different music']);
+    }
+    {   // f: a count-in of one bar
+        const steps = [];
+        for (let ppq = -4; ppq < 66; ppq += 3000 * beatsPer (120)) steps.push ({ s, n: 3000, hostBpm: 120, ppq, sFrom: ppq, playing: true });
+        const [got] = engineRun ([{ steps }]);
+        same ('fix f: count-in', list (scriptNotes (steps), 64), list (got.notes, 64));
+        fixes.push (['f', onList (scriptNotes (steps, without ('f')).filter ((n) => n.on >= 0), 64) !== onceMusic, 'as written, a count-in changes the music']);
+    }
+    {   // g: Variation moved during play
+        const steps = walk (s, { beats: 66, minN: 1000, maxN: 1001 });
+        const moved = steps.map ((st) => (st.sFrom >= 20 ? Object.assign ({}, st, { s: Object.assign ({}, st.s, { variation: 60 }) }) : st));
+        const [got] = engineRun ([{ steps: moved }]);
+        same ('fix g: Variation moved', list (scriptNotes (steps), 64), list (got.notes, 64));
+        fixes.push (['g', onList (scriptNotes (moved, without ('g')), 64) !== onceMusic, 'as written, Cold Song Variation changes the music']);
+    }
+    {   // h: a locked bass, then the Key up one
+        const a = generated ({ mode: 0 }, { lockBass: 1 }), b = generated ({ mode: 0, root: a.root + 1 }, { lockBass: 1 });
+        const steps = walk (a, { beats: 66, minN: 1000, maxN: 1001 });
+        const moved = steps.map ((st) => (st.sFrom >= 32 ? Object.assign ({}, st, { s: b }) : st));
+        const bassAt = (notes, from) => notes.filter ((n) => n.ch === 1 && n.on >= from && n.on < from + 16).map ((n) => n.p);
+        const [got] = engineRun ([{ steps: moved }]);
+        same ('fix h: locked bass, Key up', list (scriptNotes (moved), 64), list (got.notes, 64));
+        const before = bassAt (got.notes, 16), after = bassAt (got.notes, 48);
+        if (before.length === 0 || before.map ((p) => p + 1).join() !== after.join()) fail (`fix h: the locked bass did not move with the Key (${before} then ${after})`);
+        const raw = scriptNotes (moved, without ('h'));
+        const kept = bassAt (raw, 48)[0] === bassAt (raw, 16)[0];     // (only its cadence is in the new key)
+        // and from 4 bars to 8: as written the locked bass stays 4 bars long and leaves bars 5 to 7 empty
+        const long = generated ({ mode: 0 }, { lockBass: 1, phraseLength: 2 });
+        const grown = walk (a, { beats: 98, minN: 1000, maxN: 1001 }).map ((st) => (st.sFrom >= 32 ? Object.assign ({}, st, { s: long }) : st));
+        const silent = (notes) => notes.filter ((n) => n.ch === 1 && n.on >= 80 && n.on < 92).length === 0;
+        const [grew] = engineRun ([{ steps: grown }]);
+        same ('fix h: 4 bars to 8 with the bass locked', list (scriptNotes (grown), 96), list (grew.notes, 96));
+        if (silent (grew.notes)) fail ('fix h: the engine left the bass silent after 4 bars became 8');
+        fixes.push (['h', kept && silent (scriptNotes (grown, without ('h'))), 'as written, a locked bass keeps the old key and goes silent in a longer phrase']);
+    }
+}
+
 // The controller is where the script's loudness is, at every bass note (the bass carries the script's velocity as it
 // is: 62 + 30 x the chord's rise or fall, + 8 on beats 1 and 3). It is set before the note, on every part alike.
 function checkSwells (results)
@@ -389,6 +638,21 @@ function checkAsBefore (results)
     console.log (`defaults: ${older} runs, ${notes} notes, the same as 0.1.0, no controller sent`);
 }
 
+// What 0.2.0 sent for everything it was tested with: every note and every controller message of Cold Song.
+const FINGERPRINT_020 = 'c26c29c5584fbe377e1a6eef4bce13085032cc55e42104f64d21b9dc885d59cb';
+function checkColdSong (results)
+{
+    const hash = require ('crypto').createHash ('sha256');
+    for (const r of results.slice (0, cold)) {
+        for (const n of r.notes) hash.update (fmt (n) + '\n');
+        for (const c of r.controls) hash.update (`C ${c.beat} ${c.ch} ${c.cc} ${c.v}\n`);
+        hash.update ('E\n');
+    }
+    const got = hash.digest ('hex');
+    if (cold !== 493 || got !== FINGERPRINT_020) fail (`Cold Song: not what 0.2.0 played (${cold} runs, fingerprint ${got})`);
+    else console.log (`Cold Song: ${cold} runs, notes and controllers the same as 0.2.0`);
+}
+
 // ---- run ----------------------------------------------------------------------------------------------------------------
 const results = engineRun (scenarios);
 if (results.length !== scenarios.length) { console.error ('engine answered', results.length, 'of', scenarios.length); process.exit (1); }
@@ -408,7 +672,10 @@ scenarios.forEach ((sc, i) => {
     same (sc.name, list (ref, until), list (got, until));
 });
 checkSwells (results);
+checkComposedSwells (results);
 checkAsBefore (results);
+checkColdSong (results);
+composedFixes();
 for (const [name, ok, what] of fixes) {
     if (! ok) fail (`fix ${name}: the script did not show the expected behaviour (${what})`);
     else console.log (`fix ${name}: ${what}`);

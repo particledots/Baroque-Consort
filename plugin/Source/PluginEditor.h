@@ -1,10 +1,12 @@
 // The Baroque Consort panel, in the gold "sections" look of Anamnesis (approved picture, 2026-12-12). Laid out at
-// 760 x 726 units and scaled as a whole by the Zoom menu. It is the whole window from the first build: controls for
-// milestone 3 are already there, dimmed and labelled, and come alive later.
+// 760 x 726 units and scaled as a whole by the Zoom menu. It is the whole window from the first build: nothing is moved
+// or added. Controls that do nothing at the moment are dimmed: in Cold Song the composing controls, in the other five
+// modes Variation, Tenor and Singer (and others, see updateControls).
 //
 // Drawing is split in two so the panel stays light to draw:
-//   - the fixed artwork (frames, titles, labels, knob arcs) is a child component drawn once into a stored picture;
-//   - the live parts (values, the 36-bar strip) are drawn over it, and only when something has changed.
+//   - the fixed artwork (frames, titles, labels, knob arcs) is a child component drawn once into a stored picture,
+//     and again only when the mode goes between Cold Song and the others;
+//   - the live parts (values, the bar strip) are drawn over it, and only when something has changed.
 
 #pragma once
 
@@ -31,11 +33,11 @@ public:
         juce::Colour colour;
         float alpha = 1.0f;
     };
-    struct Frame { float x, y, w, h; const char* title; bool later; };
+    struct Frame { float x, y, w, h; const char* title; bool composing; };   // composing: for the generated modes
 
     // For the check program.
     static const std::vector<Frame>& frames();
-    static std::vector<Text> fixedTexts();           // drawn into the stored picture
+    static std::vector<Text> fixedTexts (bool coldSong);   // drawn into the stored picture
     std::vector<Text> liveTexts() const;             // drawn over it
     static juce::Rectangle<float> boxOf (const Text&);
     static juce::Array<juce::Rectangle<int>> liveAreas();
@@ -62,6 +64,7 @@ private:
     std::unique_ptr<BqNumberBox> seedBox, startBarBox, bowBox, depthBox;
     BqRoundButton newSeedButton { "NEW SEED" };
     juce::String shownState;
+    bool shownCold = true;                           // what the stored picture was drawn for
 
     void timerCallback() override;
     void paintBackdrop (juce::Graphics&);
@@ -69,10 +72,11 @@ private:
     int value (const char* id) const;
     juce::String stateString() const;
     void updateControls();
-    BqSegments& segs (const char* id, juce::StringArray labels, juce::Rectangle<int> r, BqSegments::Kind kind, bool later = false);
-    BqKnob& knob (const char* id, int cx, int cy, bool later = false);
-    void combo (juce::ComboBox&, const char* id, juce::Rectangle<int>, bool later);
-    static void markLater (juce::Component&);
+    bool coldSong() const;
+    bool idle (const juce::String& id) const;        // a control that does nothing just now
+    BqSegments& segs (const char* id, juce::StringArray labels, juce::Rectangle<int> r, BqSegments::Kind kind);
+    BqKnob& knob (const char* id, int cx, int cy);
+    void combo (juce::ComboBox&, const char* id, juce::Rectangle<int>);
 };
 
 class BaroqueAudioProcessorEditor final : public juce::AudioProcessorEditor

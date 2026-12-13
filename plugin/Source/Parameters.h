@@ -62,6 +62,7 @@ namespace BqParams
     juce::String keyName (int rootPitch);
     juce::String keyOffset (int rootPitch);
     juce::String keyText (int rootPitch);
+    juce::String keyName (int rootPitch, int modeIndex);     // "D Dorian", "D harmonic minor" ...; Cold Song: "D minor"
 
     // The current values, for the player.
     baroque::Settings read (const juce::AudioProcessorValueTreeState&);

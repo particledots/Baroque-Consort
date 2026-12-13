@@ -12,7 +12,7 @@ juce_add_plugin(BaroqueConsort
     FORMATS                     AU VST3
     PRODUCT_NAME                "BaroqueConsort"
     PLUGIN_NAME                 "Baroque Consort"
-    DESCRIPTION                 "Purcell's Cold Song for a string consort and singer (MIDI effect)"
+    DESCRIPTION                 "A Baroque consort: Purcell's Cold Song, or music it composes as it plays (MIDI effect)"
     IS_SYNTH                    FALSE
     IS_MIDI_EFFECT              TRUE
     NEEDS_MIDI_INPUT            TRUE

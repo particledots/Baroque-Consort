@@ -1,17 +1,17 @@
 # Baroque Consort
 
 An AU MIDI effect for Logic Pro, made from Bryn's own Scripter script, Purcellian Consort v8.1
-(`tools/scripter/purcellian_consort_v8.js`, copied unchanged; it is the specification). This first version plays
-Purcell's **Cold Song** ("What Power Art Thou") for a string consort and singer, on MIDI channels 1 to 5. The script's
-five other harmonic modes are a later milestone.
+(`tools/scripter/purcellian_consort_v8.js`, copied unchanged; it is the specification). It has the script's six
+harmonic modes: Purcell's **Cold Song** ("What Power Art Thou") for a string consort and singer, on MIDI channels 1 to
+5 (the default), and five modes that **compose as they play** for bass, inner and upper voices, on channels 1 to 3.
 
 The notes are G. A. Macfarren's voice-and-piano arrangement (Mutopia Project, public domain), shared into four string
 parts plus the singer. In Logic the plugin is **Baroque Consort**, manufacturer particledots, in a MIDI FX slot.
 
-Status: **0.2.0 (milestone 2) finished: tested in Logic on the Intel Mac on 2026-12-12, and it works.** 0.1.0
-(milestone 1) was tested on both Macs the same day.
+Status: **0.3.0 (milestone 3) built; not yet tested in Logic.** 0.2.0 (milestone 2) was tested on the Intel Mac and
+0.1.0 (milestone 1) on both Macs on 2026-12-12, and both work.
 
-## What it does
+## Cold Song
 
 Press Play in Logic and it plays: 36 bars, then it repeats (or stops there: see **Ending**).
 
@@ -54,6 +54,39 @@ With all of these at their defaults the plugin plays exactly what 0.1.0 played.
   to 127 and CC 1 back to 0. After Play Once this happens two beats after the end, so a fading sound does not jump in
   level. With Swell off from the start nothing is sent.
 
+## The five composing modes (0.3.0)
+
+Choose **Dorian**, **Harmonic Minor**, **Phrygian Shade**, **Major** or **Mixolydian** in the menu at the top left.
+
+- **Parts.** Bass (channel 1), Alto lamp = the inner voice (channel 2), Top lamp = the upper voice (channel 3). Tenor,
+  Singer and Variation do nothing here and are dimmed.
+- **Tempo** works as above. The default BPM of 40 is slow: raise it, or use Follow Logic. In the 3/4 feels, Own BPM
+  works in any project; with Follow Logic, set Logic to 3/4.
+- **Key** shows the mode, for example "D Dorian, +2" (semitones from C).
+- **Ground:** *Pool* (a ground bass from 4 or 8 patterns) or *Wander* (a free bass line). **Change** sets how many
+  phrases a ground lasts when the form is off. **Form** A A′ B A shapes four phrases.
+- **Time & rhythm:** 4/4, Sarabande or Chaconne; three styles; phrases of 2, 4 or 8 bars.
+- **Lines:** Suspensions, Chromatic, Ornaments, Passing, Picardy third (always major in Major and Mixolydian) and
+  Hemiola (3/4 with 4 or 8 bar phrases).
+- **The same settings give the same music** every time you press Play.
+- **Changing a control.** Mode, Key, Phrase Length, Style, Ground Source, Pool Size, Form, Time Feel and Seed start
+  again at A from the next note. Everything else applies from the next phrase.
+- **Lock** (Bass, Inner, Upper) holds the current phrase of that voice; **Mutation** lets it drift a step at a time.
+  While any lock is on, the A A′ B A form and the changes of ground pause. A lock survives Stop; the held notes are not
+  saved with the project. A locked voice moves with the Key. Changing Mode, Phrase Length, Time Feel or Ground Source,
+  or playing Cold Song, lets the held notes go and the lock takes the new phrase. A few notes of a locked voice can
+  still be adjusted so it does not clash with the others, as in the script.
+- **Ending.** *Repeat* composes for ever. *Play Once* plays one round of four phrases and is quiet until Stop and Play.
+- **From Bar** skips that far into the music (9 leaves out the first eight bars). It is read when Play starts.
+- **Swell** makes each chord grow from soft to full (each bass note, when wandering), using Depth.
+- **Bow Length** changes every note; short weakens the suspensions, long blurs them and the ornaments.
+- **Logic's cycle** (Follow Logic): a cycle of exactly one phrase, lined up with the phrases, repeats it; a longer
+  cycle composes new music on each lap. With Own BPM the cycle is ignored.
+- **Moving the playhead** (Follow Logic) ends the sounding notes; landing in another phrase composes the next one.
+  Play from the middle of a song starts at A.
+- **Dimmed** controls do nothing at the moment. They can still be set, and the value counts when they come alive.
+- The strip shows the bar of the phrase, its place in the form (A, A′, B, A) and the ground.
+
 ## Five sounds in Logic
 
 1. Make a software instrument track with a bass sound and put Baroque Consort in its MIDI FX slot.
@@ -65,16 +98,20 @@ With all of these at their defaults the plugin plays exactly what 0.1.0 played.
 
 Logic only sends the tracks' instruments what their own copy of the plugin makes, which is why each track has one.
 
+In the five composing modes use three tracks (Bass, Alto, Top). Keep the mode and every composing control and Lock the
+same on all copies, and change them while stopped: changed while playing, the copies can drift apart.
+
 ## Behaviour worth knowing
 
-- One pass at 40 BPM lasts 3 min 36 s: make the project long enough.
+- One pass of Cold Song at 40 BPM lasts 3 min 36 s: make the project long enough.
 - With Own BPM, after a count-in the piece starts at bar 1; nothing sounds before it.
 - With Follow Logic, a jump of the playhead or a cycle ends the sounding notes and carries on from the new place. The
-  piece is in 4/4, so a project with other bar lengths will not line up with Logic's bar numbers.
+  Cold Song is in 4/4, so a project with other bar lengths will not line up with Logic's bar numbers.
 - Changing a control: sounding notes finish, the change applies from the next note. No control sends a note by itself.
 - Stop, bypass, All Notes Off and reset end every note the plugin has sent. Other MIDI passes through unchanged.
 - The bar strip shows the bar of the piece being played. After Play Once it shows no bar.
-- Choosing one of the five unbuilt modes (by automation) leaves Cold Song playing, and the panel says so.
+- A 0.1.0 or 0.2.0 project that used automation to choose one of the five other modes now plays that mode (before, it
+  played Cold Song). Otherwise old projects sound as they did.
 - A note that starts again while the same note is still sounding on that channel ends the first one.
 
 ## Differences from the script (approved 2026-12-12)
@@ -87,6 +124,18 @@ Everything else is the same note for note: time, length, channel, pitch and velo
 | b | Plays notes during a count-in, more after a Stop | Silent before bar 1 | `compare.js` "fix b" |
 | c | Seed changes nothing while Variation is 0 | The same; the panel dims Seed and says "needs Variation" | `compare.js` "fix c" |
 | d | Can skip a downbeat when a block ends a hair past a phrase start | Plays every note exactly once | `compare.js` "fix d" |
+
+The five composing modes have four more. In `compare.js` the script is run with each fault mended by replacing that
+piece of its text (the file itself is unchanged), and each fault is also shown in the script as written.
+
+| | The script | The plugin | Tested by |
+| --- | --- | --- | --- |
+| e | A second Play can compose different music from the same settings | Every Play starts fresh | "fix e" |
+| f | Composes during a count-in, which changes the music | Composes nothing before bar 1 | "fix f" |
+| g | The Cold Song Variation knob restarts and changes these modes | Ignores it | "fix g" |
+| h | A locked voice stays in the old key; from 4 bars to 8 a locked bass goes silent | Moves with the Key; lets go when the phrase's shape changes | "fix h" |
+
+Left as in the script: a wandering bass can, rarely, sound a natural note against a raised one above it.
 
 Two defaults differ: Key starts at the written key (the script: 50) and Harmonic Mode at Cold Song.
 
@@ -101,7 +150,7 @@ Seed cannot be automated, as in the script.
 
 1. **This one.** All of Cold Song, the whole window, all controls reserved.
 2. The Playing row: Swell, play once or repeat, start at bar 1 to 36, bow length. **Finished.**
-3. The five other harmonic modes, matching the script.
+3. The five other harmonic modes, matching the script. **Built, to be tested.**
 
 ## Later
 
@@ -138,7 +187,9 @@ Logic Pro 10.7.8), using the build of commit `d270547`. Everything worked as des
   must match. The note table is generated from the script and checked against it. The Playing row, which the script
   does not have, is held against the script's notes changed only as each control says (started later, lengths
   multiplied, cut after bar 36, the controller following the script's own loudness); and at their defaults the engine
-  must send exactly what 0.1.0 sent.
+  must send exactly what 0.1.0 sent. The five composing modes are compared the same way over many seeds and settings,
+  controls moved while playing, cycles, New Seed, From Bar, Play Once, Bow Length and Swell; and Cold Song must send
+  exactly what 0.2.0 sent, notes and controllers.
 - **Plugin check** (`check/`): control list and saved state against golden files, MIDI path, automation of every
   control, stuck-note fuzz, and the panel (title fits at every zoom, nothing overlaps, redrawing is cheap).
 - **macOS:** universal build (Apple Silicon and Intel), ad-hoc signed, Apple's `auval` and Tracktion's `pluginval`.
@@ -151,5 +202,7 @@ Logic Pro 10.7.8), using the build of commit `d270547`. Everything worked as des
   knob and switch drawing).
 - Following Logic's position is modelled on **Fractal Garden**.
 - New: the Cold Song engine, the own-BPM clock, the 36-bar strip, the comparison with the script.
+- New in 0.3.0: the composer (`engine/src/Consort.cpp`, the script's composing code carried over function by
+  function), played by the same clock.
 
 The fonts (Space Grotesk, Marcellus) are under the SIL Open Font License (`plugin/Fonts/OFL-*.txt`).

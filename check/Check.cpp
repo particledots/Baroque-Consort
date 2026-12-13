@@ -3,7 +3,7 @@
 //
 //   1. The control list is exactly what 0.1.0 shipped (ids, order, ranges, defaults, menu lists): golden file
 //      golden/layout-<version>.txt.
-//   2. A project saved by 0.1.0 (golden saved state, every control away from its default) loads unchanged.
+//   2. A project saved by any earlier version (golden saved state, every control away from its default) loads unchanged.
 //   3. It is a MIDI effect: no audio buses, MIDI in and out, no latency, no tail.
 //   4. It plays on first load; what it sends is what the engine makes; other MIDI passes through unchanged; Stop, reset,
 //      bypass and All Notes Off end every note.
@@ -43,7 +43,7 @@ static int checks = 0, failures = 0;
         }                                                                  \
     } while (0)
 
-static const char* const kVersions[] = { "0.1.0", "0.2.0" };   // every version that shipped a golden list and state
+static const char* const kVersions[] = { "0.1.0", "0.2.0", "0.3.0" };   // every version that shipped a golden list and state
 
 static std::vector<juce::RangedAudioParameter*> allParams (BaroqueAudioProcessor& proc)
 {
@@ -339,10 +339,11 @@ static void testMidi()
 // The plugin sends exactly what the engine makes, in both tempo settings and round a cycle.
 static void testAgainstEngine()
 {
-    for (int run_ = 0; run_ < 4; ++run_)
+    for (int run_ = 0; run_ < 14; ++run_)
     {
         const int tempo = run_ % 2;
-        const bool extras = run_ >= 2;
+        const bool extras = run_ == 2 || run_ == 3 || run_ >= 9;
+        const int harmonic = run_ < 4 ? BqParams::kColdSongMode : (run_ - 4) % 5;
         FakePlayHead ph;
         BaroqueAudioProcessor proc;
         proc.setPlayHead (&ph);
@@ -359,10 +360,27 @@ static void testAgainstEngine()
             set (proc, BqParams::swell, 1 + tempo);
             set (proc, BqParams::swellDepth, 80);
         }
-        ph.playing = true; ph.ppq = -2.0; ph.bpm = 97.0; ph.looping = true; ph.loopStart = 0.0; ph.loopEnd = 48.0;
+        set (proc, BqParams::mode, harmonic);
         baroque::Player player;
         baroque::Settings s;
-        s.tempoSource = tempo; s.variation = 60; s.rootPitch = 53; s.bpm = 173;
+        s.tempoSource = tempo; s.variation = 60; s.rootPitch = 53; s.bpm = 173; s.mode = harmonic;
+        if (harmonic != BqParams::kColdSongMode)
+        {   // every composing control away from its default, differently in each run
+            auto& c = s.compose;
+            c.phraseLength = run_ % 3; c.style = (run_ / 2) % 3; c.suspensions = 90; c.chromatic = 80; c.ornaments = 70;
+            c.passing = 60; c.picardy = 20; c.hemiola = 75; c.lockBass = run_ == 6 || run_ == 11; c.lockInner = run_ == 7;
+            c.lockUpper = run_ == 8 || run_ == 11; c.mutation = 30; c.wander = run_ == 5 || run_ == 12; c.poolSize = run_ % 2;
+            c.changeEvery = run_ % 3; c.form = run_ != 10; c.timeFeel = (run_ / 3) % 3;
+            const std::pair<const char*, int> all[] = {
+                { BqParams::phraseLength, c.phraseLength }, { BqParams::style, c.style }, { BqParams::suspensions, c.suspensions },
+                { BqParams::chromatic, c.chromatic }, { BqParams::ornaments, c.ornaments }, { BqParams::passing, c.passing },
+                { BqParams::picardy, c.picardy }, { BqParams::hemiola, c.hemiola }, { BqParams::lockBass, c.lockBass },
+                { BqParams::lockInner, c.lockInner }, { BqParams::lockUpper, c.lockUpper }, { BqParams::mutation, c.mutation },
+                { BqParams::groundSource, c.wander }, { BqParams::poolSize, c.poolSize }, { BqParams::changeEvery, c.changeEvery },
+                { BqParams::form, c.form }, { BqParams::timeFeel, c.timeFeel } };
+            for (const auto& [id, value] : all) set (proc, id, value);
+        }
+        ph.playing = true; ph.ppq = -2.0; ph.bpm = 97.0; ph.looping = true; ph.loopStart = 0.0; ph.loopEnd = 48.0;
         if (extras) { s.once = tempo == 1; s.startBar = 30; s.bowLength = 170; s.swell = 1 + tempo; s.swellDepth = 80; }
         std::mt19937 rng (9);
         int different = 0, total = 0;
@@ -391,7 +409,8 @@ static void testAgainstEngine()
                 }
             ph.advance (n);
         }
-        CHECK (different == 0 && total > 500, "tempo setting %d, extras %d: %d differences in %d events", tempo, extras, different, total);
+        CHECK (different == 0 && total > 500, "mode %d, tempo setting %d, extras %d: %d differences in %d events",
+               harmonic, tempo, extras, different, total);
         proc.setPlayHead (nullptr);
     }
 }
@@ -538,12 +557,13 @@ static BaroqueAudioProcessorEditor* asEditor (juce::AudioProcessorEditor* e) { r
 
 struct Box { juce::String name; juce::Rectangle<float> r; bool title; };
 
-static std::vector<Box> layoutBoxes (BaroquePanel& panel)
+static std::vector<Box> layoutBoxes (BaroquePanel& panel, bool coldSong)
 {
     std::vector<Box> boxes;
     std::set<juce::String> frameTitles;
     for (const auto& f : BaroquePanel::frames()) frameTitles.insert (juce::String::fromUTF8 (f.title));
-    for (const auto& t : BaroquePanel::fixedTexts())
+    frameTitles.insert ("THE PHRASE");
+    for (const auto& t : BaroquePanel::fixedTexts (coldSong))
         boxes.push_back ({ "text " + t.text, BaroquePanel::boxOf (t), frameTitles.count (t.text) > 0 });
     for (const auto& t : panel.liveTexts())
         boxes.push_back ({ "value " + t.text, BaroquePanel::boxOf (t), false });
@@ -553,10 +573,18 @@ static std::vector<Box> layoutBoxes (BaroquePanel& panel)
     return boxes;
 }
 
-static int checkLayout (BaroquePanel& panel, const char* state)
+static int checkLayout (BaroquePanel& panel, const char* state, bool coldSong = true)
 {
-    const auto boxes = layoutBoxes (panel);
+    const auto boxes = layoutBoxes (panel, coldSong);
     int bad = 0;
+    // whatever changes while playing lies inside the areas that are redrawn
+    for (const auto& t : panel.liveTexts())
+    {
+        juce::RectangleList<float> areas;
+        for (const auto& a : BaroquePanel::liveAreas()) areas.add (a.toFloat());
+        if (! areas.containsRectangle (BaroquePanel::boxOf (t).reduced (1.0f)))
+        { ++bad; std::printf ("  [%s] outside the redrawn areas: %s\n", state, t.text.toRawUTF8()); }
+    }
     for (size_t i = 0; i < boxes.size(); ++i)
     {
         const auto& a = boxes[i];
@@ -597,6 +625,67 @@ static int checkLayout (BaroquePanel& panel, const char* state)
     return bad;
 }
 
+// The panel in the five generated modes: the longest lines, and which controls are dimmed.
+static void testComposingPanel()
+{
+    FakePlayHead ph;
+    BaroqueAudioProcessor proc;
+    proc.setPlayHead (&ph);
+    prepare (proc);
+    set (proc, BqParams::mode, 1);
+    set (proc, BqParams::root, 39);          // "E flat harmonic minor"
+    set (proc, BqParams::tempoSource, 1);
+    set (proc, BqParams::phraseLength, 2);
+    std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorAndMakeActive());
+    auto& panel = asEditor (ed.get())->getPanel();
+    ph.playing = true;
+    auto alpha = [&] (const char* id) -> float
+    {
+        for (auto* c : panel.getChildren())
+            if (c->getName() == id) return c->getAlpha();
+        return -1.0f;
+    };
+    auto look = [&] (const char* state, std::initializer_list<const char*> dim, std::initializer_list<const char*> bright)
+    {
+        run (proc, {}, 512);
+        panel.refresh();
+        CHECK (checkLayout (panel, state, false) == 0, "layout: %s", state);
+        for (auto id : dim)    CHECK (alpha (id) < 0.99f && alpha (id) > 0.0f, "%s: %s is dimmed", state, id);
+        for (auto id : bright) CHECK (alpha (id) > 0.99f, "%s: %s is live", state, id);
+    };
+    using namespace BqParams;
+    look ("composing", { variation, partTenor, singer, mutation, changeEvery, hemiola },
+          { "Seed", "New Seed", groundSource, poolSize, form, timeFeel, style, phraseLength, lockBass, suspensions, picardy, partBass });
+    // every ground's name, with the longest section and bar numbers
+    set (proc, form, 0);
+    std::set<int> grounds;
+    for (int i = 0; i < 200 && grounds.size() < 8; ++i)
+    {
+        ph.ppq = 32.0 * i;
+        look ("each ground", {}, { changeEvery });
+        grounds.insert (proc.currentPhrase().ground);
+    }
+    CHECK (grounds.size() == 8, "all eight grounds were looked at (%d)", (int) grounds.size());
+    set (proc, lockBass, 1);
+    set (proc, mutation, 50);
+    look ("locked", { form, changeEvery }, { mutation, lockBass });
+    set (proc, groundSource, 1);
+    set (proc, timeFeel, 1);
+    look ("wandering in three", { poolSize, changeEvery, style }, { hemiola, groundSource });
+    CHECK (proc.currentPhrase().ground == -1, "wandering has no ground");
+    set (proc, mode, 3);
+    look ("major", { picardy }, { suspensions });
+    set (proc, mode, kColdSongMode);
+    run (proc, {}, 512);
+    panel.refresh();
+    CHECK (checkLayout (panel, "back to Cold Song") == 0, "layout");
+    for (auto id : { groundSource, poolSize, changeEvery, form, timeFeel, style, phraseLength, lockBass, lockInner, lockUpper,
+                     mutation, suspensions, chromatic, ornaments, passing, picardy, hemiola })
+        CHECK (alpha (id) < 0.99f, "%s is dimmed in Cold Song", id);
+    proc.editorBeingDeleted (ed.get());
+    proc.setPlayHead (nullptr);
+}
+
 static void testPanel()
 {
     using namespace BqStyle;
@@ -610,7 +699,6 @@ static void testPanel()
         // the widest of everything the live texts can show
         set (proc, BqParams::variation, 100);
         set (proc, BqParams::root, 39);      // "E flat minor", "-9"
-        set (proc, BqParams::mode, 0);       // "Not built yet"
         set (proc, BqParams::tempoSource, 1);
         set (proc, BqParams::bpm, 200);
         set (proc, BqParams::mutation, 50);
@@ -641,6 +729,7 @@ static void testPanel()
         proc.editorBeingDeleted (ed.get());
     }
 
+    testComposingPanel();
     const float tw = titleWidth();
     CHECK (tw > 100.0f && titleCentre - tw * 0.5f >= titleLeft && titleCentre + tw * 0.5f <= titleRight, "title width %.1f", tw);
     std::printf ("title: %.1f of %.0f panel units\n", tw, titleRight - titleLeft);
@@ -668,13 +757,14 @@ static void testPanel()
         p.editorBeingDeleted (e.get());
     }
 
-    for (int z : { 1, 4 })
+    for (auto [z, harmonic] : { std::pair<int, int> { 1, 5 }, { 4, 5 }, { 1, 0 }, { 4, 0 } })
     {
         FakePlayHead ph;
         BaroqueAudioProcessor p;
         p.setPlayHead (&ph);
         prepare (p);
         p.setZoom (z);
+        set (p, BqParams::mode, harmonic);
         ph.playing = true;
         run (p, {}, 512);
         std::unique_ptr<juce::AudioProcessorEditor> e (p.createEditorAndMakeActive());
@@ -745,6 +835,11 @@ static void writeSnapshots (const juce::File& dir)
     shoot ("panel-4-once-from-9-swell.png", [&] (BaroqueAudioProcessor& p, FakePlayHead& ph) {
         set (p, BqParams::ending, 1); set (p, BqParams::startBar, 9); set (p, BqParams::bowLength, 150);
         set (p, BqParams::swell, 1); set (p, BqParams::swellDepth, 75); playTo (p, ph, 3.0); }, 3);
+    shoot ("panel-5-dorian-playing.png", [&] (BaroqueAudioProcessor& p, FakePlayHead& ph) {
+        set (p, BqParams::mode, 0); set (p, BqParams::root, 50); set (p, BqParams::tempoSource, 1); playTo (p, ph, 21.0); }, 3);
+    shoot ("panel-6-mixolydian-locked-sarabande.png", [&] (BaroqueAudioProcessor& p, FakePlayHead& ph) {
+        set (p, BqParams::mode, 4); set (p, BqParams::timeFeel, 1); set (p, BqParams::phraseLength, 2);
+        set (p, BqParams::lockBass, 1); set (p, BqParams::mutation, 20); set (p, BqParams::tempoSource, 1); playTo (p, ph, 14.0); }, 3);
 }
 
 int main (int argc, char** argv)

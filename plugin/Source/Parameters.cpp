@@ -20,6 +20,14 @@ juce::String keyOffset (int rootPitch)
 
 juce::String keyText (int rootPitch) { return keyName (rootPitch) + ", " + keyOffset (rootPitch); }
 
+juce::String keyName (int rootPitch, int modeIndex)
+{
+    static const char* const modes[kColdSongMode] = { " Dorian", " harmonic minor", " Phrygian", " major", " Mixolydian" };
+    const auto minor = keyName (rootPitch);
+    if (modeIndex < 0 || modeIndex >= kColdSongMode) return minor;
+    return minor.upToLastOccurrenceOf (" minor", false, false) + modes[modeIndex];
+}
+
 namespace
 {
     using Layout = juce::AudioProcessorValueTreeState::ParameterLayout;
@@ -116,6 +124,25 @@ baroque::Settings read (const juce::AudioProcessorValueTreeState& apvts)
     s.bowLength   = v (bowLength);
     s.swell       = v (swell);
     s.swellDepth  = v (swellDepth);
+    s.mode        = v (mode);
+    auto& c = s.compose;
+    c.phraseLength = v (phraseLength);
+    c.style       = v (style);
+    c.suspensions = v (suspensions);
+    c.chromatic   = v (chromatic);
+    c.ornaments   = v (ornaments);
+    c.passing     = v (passing);
+    c.picardy     = v (picardy);
+    c.hemiola     = v (hemiola);
+    c.lockBass    = v (lockBass) == 1;
+    c.lockInner   = v (lockInner) == 1;
+    c.lockUpper   = v (lockUpper) == 1;
+    c.mutation    = v (mutation);
+    c.wander      = v (groundSource) == 1;
+    c.poolSize    = v (poolSize);
+    c.changeEvery = v (changeEvery);
+    c.form        = v (form) == 1;
+    c.timeFeel    = v (timeFeel);
     return s;
 }
 }

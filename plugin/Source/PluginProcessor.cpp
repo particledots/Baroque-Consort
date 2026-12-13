@@ -69,6 +69,7 @@ void BaroqueAudioProcessor::process (juce::MidiBuffer& midi, int numSamples, boo
     auto s = BqParams::read (apvts);
     s.muted = bypassed;
     player.process (rate, numSamples, readHost(), s, events);
+    shownPhrase = player.phraseBars() | ((player.section() + 1) << 4) | ((player.ground() + 1) << 8) | ((player.locked() ? 1 : 0) << 12);
     shownBar = player.bar();
     int seed = 0;
     if (player.takeNewSeed (seed)) pendingSeed = seed;
