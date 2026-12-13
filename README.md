@@ -8,8 +8,9 @@ harmonic modes: Purcell's **Cold Song** ("What Power Art Thou") for a string con
 The notes are G. A. Macfarren's voice-and-piano arrangement (Mutopia Project, public domain), shared into four string
 parts plus the singer. In Logic the plugin is **Baroque Consort**, manufacturer particledots, in a MIDI FX slot.
 
-Status: **0.3.0 (milestone 3) built; not yet tested in Logic.** 0.2.0 (milestone 2) was tested on the Intel Mac and
-0.1.0 (milestone 1) on both Macs on 2026-12-12, and both work.
+Status: **0.3.0 (milestone 3) finished: tested in Logic on the Intel Mac on 2026-12-12, and it works.** This is the
+last planned milestone. 0.2.0 (milestone 2) was tested on the Intel Mac and 0.1.0 (milestone 1) on both Macs the same
+day.
 
 ## Cold Song
 
@@ -150,11 +151,24 @@ Seed cannot be automated, as in the script.
 
 1. **This one.** All of Cold Song, the whole window, all controls reserved.
 2. The Playing row: Swell, play once or repeat, start at bar 1 to 36, bow length. **Finished.**
-3. The five other harmonic modes, matching the script. **Built, to be tested.**
+3. The five other harmonic modes, matching the script. **Finished.**
 
 ## Later
 
 - Factory presets.
+
+## Tested in Logic (0.3.0, 2026-12-12)
+
+Bryn ran the test list on the Intel Mac (macOS 12.7.8, Logic Pro 10.7.8), using the build of commit `8391f7d`.
+Everything worked:
+
+1. A project saved with 0.2.0 sounds as before.
+2. Dorian plays three voices, and the panel shows the bar, the place in the form and the ground.
+3. Stop then Play gives the same music from the start.
+4. Harmonic Minor, Phrygian Shade, Major and Mixolydian each start new music.
+5. A locked bass with Mutation moves to the new key when Key is raised.
+6. Sarabande plays in three.
+7. Stop leaves no hanging notes; settings come back after save and reopen.
 
 ## Tested in Logic (0.2.0, 2026-12-12)
 

@@ -9,6 +9,7 @@
 - The panel: the composing controls are live; controls that do nothing at the moment are dimmed; the strip shows the
   bar, place in the form and ground.
 - Cold Song plays exactly what 0.2.0 plays; 0.1.0 and 0.2.0 projects open unchanged; the control list is the same.
+- Logic test result (2026-12-12): works as described on the Intel Mac (Logic Pro 10.7.8). Details in the README.
 
 ## 0.2.0 — milestone 2: the Playing row
 
